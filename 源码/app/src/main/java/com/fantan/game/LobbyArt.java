@@ -25,8 +25,16 @@ final class LobbyArt {
 
     private LobbyArt() {}
 
-    static int illustrationHeight(Bitmap artwork, int width) {
-        return Math.round(artwork.getHeight() * FELT_START * width / artwork.getWidth());
+    static Drawable illustration(float density, Bitmap artwork) {
+        int sourceHeight = Math.round(artwork.getHeight() * FELT_START);
+        Rect source = new Rect(0, 0, artwork.getWidth(), sourceHeight);
+        return drawn(density, (canvas, paint, width, height) -> {
+            float scale = Math.min(width / artwork.getWidth(), height / sourceHeight);
+            float left = (width - artwork.getWidth() * scale) / 2;
+            float top = (height - sourceHeight * scale) / 2;
+            paint.setFilterBitmap(true);
+            canvas.drawBitmap(artwork, source, new RectF(left, top, width - left, height - top), paint);
+        });
     }
 
     static Drawable backdrop(float density, Bitmap artwork, float controlTop) {
