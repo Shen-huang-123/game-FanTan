@@ -2,6 +2,7 @@ package com.fantan.game;
 
 import android.app.Activity;
 import android.app.AlertDialog;
+import android.app.Dialog;
 import android.content.ActivityNotFoundException;
 import android.content.Intent;
 import android.content.SharedPreferences;
@@ -18,8 +19,10 @@ import android.provider.MediaStore;
 import android.graphics.Color;
 import android.graphics.Typeface;
 import android.graphics.drawable.Drawable;
+import android.graphics.drawable.ColorDrawable;
 import android.graphics.drawable.GradientDrawable;
 import android.graphics.drawable.RippleDrawable;
+import android.graphics.drawable.StateListDrawable;
 import android.text.InputType;
 import android.text.InputFilter;
 import android.text.TextUtils;
@@ -402,72 +405,125 @@ public final class MainActivity extends Activity {
     }
 
     private void editProfile() {
+        Dialog dialog = new Dialog(this);
+        dialog.requestWindowFeature(Window.FEATURE_NO_TITLE);
+        ScrollView body = new ScrollView(this);
+        body.setVerticalScrollBarEnabled(false);
         LinearLayout form = new LinearLayout(this);
         form.setOrientation(LinearLayout.VERTICAL);
-        form.setPadding(dp(20), dp(8), dp(20), dp(8));
+        form.setPadding(dp(17), dp(14), dp(17), dp(12));
+        form.setBackground(panel(0xff352224, 0xff14191a, GOLD_DIM, 18));
+        form.setFocusableInTouchMode(true);
+        body.addView(form);
+        dialog.setContentView(body);
+
+        TextView title = label(form, "编辑资料", 21, GOLD);
+        title.setTypeface(Typeface.DEFAULT, Typeface.BOLD);
+        title.setGravity(Gravity.CENTER);
+        title.setBackground(LobbyArt.heading(getResources().getDisplayMetrics().density));
+        title.setLayoutParams(new LinearLayout.LayoutParams(-1, dp(38)));
+
+        label(form, "昵称", 13, MUTED);
         EditText input = new EditText(this);
         input.setSingleLine(true);
         input.setFilters(new InputFilter[]{new InputFilter.LengthFilter(Room.NAME_LIMIT * 2)});
         input.setHint("昵称，最多 12 个字符");
         input.setText(nickname);
-        form.addView(input, new LinearLayout.LayoutParams(-1, -2));
+        input.setTextColor(INK);
+        input.setHintTextColor(MUTED);
+        input.setTextSize(16);
+        input.setPadding(dp(11), 0, dp(11), 0);
+        input.setBackground(panel(0xff161516, 0xff171c1b, GOLD_DIM, 7));
+        LinearLayout.LayoutParams inputParams = new LinearLayout.LayoutParams(-1, dp(45));
+        inputParams.bottomMargin = dp(8);
+        form.addView(input, inputParams);
         label(form, "选择头像", 15, INK);
         LinearLayout choices = row(form);
         int[] picked = {avatar};
         String[] pickedPhoto = {photo};
+        ImageView preview = avatarView(Room.CUSTOM_AVATAR, photo, null);
+        FrameLayout customChoice = avatarOption(preview, "自定义头像预览");
+        customChoice.setVisibility(photo.isEmpty() ? View.GONE : View.VISIBLE);
+        Runnable refreshSelection = () -> {
+            for (int index = 0; index < choices.getChildCount(); index++) {
+                choices.getChildAt(index).setSelected(index == picked[0]);
+            }
+            customChoice.setSelected(picked[0] == Room.CUSTOM_AVATAR);
+        };
         for (int i = 0; i < Room.AVATARS; i++) {
             int choice = i;
-            LinearLayout cell = new LinearLayout(this);
-            cell.setGravity(Gravity.CENTER);
-            cell.setPadding(dp(2), dp(3), dp(2), dp(3));
-            cell.setContentDescription("头像 " + (choice + 1));
-            cell.addView(avatarView(i, "", null), new LinearLayout.LayoutParams(dp(42), dp(42)));
-            cell.setBackground(panel(i == avatar ? RED : TABLE, TABLE, i == avatar ? GOLD : GOLD_DIM, 9));
-            cell.setSelected(i == avatar);
-            LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(0, dp(52), 1);
-            params.setMargins(dp(2), 0, dp(2), 0);
-            choices.addView(cell, params);
+            FrameLayout cell = avatarOption(avatarView(i, "", null), "头像 " + (choice + 1));
+            choices.addView(cell, new LinearLayout.LayoutParams(0, dp(57), 1));
             cell.setOnClickListener(view -> {
                 picked[0] = choice;
-                for (int index = 0; index < choices.getChildCount(); index++) {
-                    View option = choices.getChildAt(index);
-                    option.setSelected(index == choice);
-                    option.setBackground(panel(index == choice ? RED : TABLE, TABLE,
-                            index == choice ? GOLD : GOLD_DIM, 9));
-                }
+                refreshSelection.run();
             });
         }
+        refreshSelection.run();
         LinearLayout custom = row(form);
         custom.setGravity(Gravity.CENTER_VERTICAL);
-        ImageView preview = avatarView(Room.CUSTOM_AVATAR, photo, "自定义头像预览");
-        custom.addView(preview, new LinearLayout.LayoutParams(dp(42), dp(42)));
-        preview.setVisibility(photo.isEmpty() ? View.GONE : View.VISIBLE);
+        custom.addView(customChoice, new LinearLayout.LayoutParams(dp(55), dp(57)));
         ValueCallback<String> usePhoto = value -> {
             pickedPhoto[0] = value;
             picked[0] = Room.CUSTOM_AVATAR;
             displayAvatar(preview, Room.CUSTOM_AVATAR, value);
-            preview.setVisibility(View.VISIBLE);
-            for (int index = 0; index < choices.getChildCount(); index++) {
-                View option = choices.getChildAt(index);
-                option.setSelected(false);
-                option.setBackground(panel(TABLE, TABLE, GOLD_DIM, 9));
-            }
+            customChoice.setVisibility(View.VISIBLE);
+            refreshSelection.run();
         };
-        preview.setOnClickListener(view -> usePhoto.onReceiveValue(pickedPhoto[0]));
-        button(custom, "从相册选择", false, () -> pickPhoto(usePhoto));
-        AlertDialog dialog = new AlertDialog.Builder(this).setTitle("编辑资料").setView(form)
-                .setNegativeButton("取消", null).setPositiveButton("保存", (confirmation, which) -> {
-                    nickname = Room.cleanName(input.getText().toString());
-                    if (nickname.isEmpty()) nickname = defaultNickname;
-                    avatar = picked[0];
-                    photo = pickedPhoto[0];
-                    getSharedPreferences("profile", MODE_PRIVATE).edit()
-                            .putString("nickname", nickname).putInt("avatar", avatar).putString("photo", photo).apply();
-                    if (room != null) local("");
-                    else if (host == null) showMenu();
-                }).create();
+        customChoice.setOnClickListener(view -> usePhoto.onReceiveValue(pickedPhoto[0]));
+        profileAction(custom, "从相册选择", false, () -> pickPhoto(usePhoto));
+
+        LinearLayout actions = row(form);
+        actions.setPadding(0, dp(7), 0, 0);
+        profileAction(actions, "取消", false, dialog::dismiss);
+        profileAction(actions, "保存", true, () -> {
+            nickname = Room.cleanName(input.getText().toString());
+            if (nickname.isEmpty()) nickname = defaultNickname;
+            avatar = picked[0];
+            photo = pickedPhoto[0];
+            getSharedPreferences("profile", MODE_PRIVATE).edit()
+                    .putString("nickname", nickname).putInt("avatar", avatar).putString("photo", photo).apply();
+            dialog.dismiss();
+            if (room != null) local("");
+            else if (host == null) showMenu();
+        });
         dialog.setOnDismissListener(ignored -> photoCallback = null);
+        form.requestFocus();
+        Window window = dialog.getWindow();
+        window.setBackgroundDrawable(new ColorDrawable(Color.TRANSPARENT));
+        window.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE
+                | WindowManager.LayoutParams.SOFT_INPUT_STATE_ALWAYS_HIDDEN);
         dialog.show();
+        window.setLayout(Math.min(dp(420), getResources().getDisplayMetrics().widthPixels - dp(32)), -2);
+    }
+
+    private FrameLayout avatarOption(ImageView image, String description) {
+        FrameLayout target = new FrameLayout(this);
+        target.setContentDescription(description);
+        target.setFocusable(true);
+        FrameLayout rim = new FrameLayout(this);
+        rim.setDuplicateParentStateEnabled(true);
+        GradientDrawable selected = new GradientDrawable();
+        selected.setShape(GradientDrawable.OVAL);
+        selected.setColor(Color.TRANSPARENT);
+        selected.setStroke(dp(2), GOLD);
+        StateListDrawable selection = new StateListDrawable();
+        selection.addState(new int[]{android.R.attr.state_selected}, selected);
+        selection.addState(new int[]{android.R.attr.state_focused}, selected.getConstantState().newDrawable().mutate());
+        selection.addState(new int[0], new ColorDrawable(Color.TRANSPARENT));
+        rim.setBackground(selection);
+        rim.addView(image, new FrameLayout.LayoutParams(dp(42), dp(42), Gravity.CENTER));
+        target.addView(rim, new FrameLayout.LayoutParams(dp(50), dp(50), Gravity.CENTER));
+        return target;
+    }
+
+    private void profileAction(LinearLayout row, String text, boolean primary, Runnable click) {
+        Button control = button(row, text, primary, click);
+        control.setBackground(menuRipple(panel(primary ? 0xffa52b38 : 0xff312729,
+                primary ? 0xff5c1e2b : 0xff201b1e, primary ? GOLD : GOLD_DIM, 9)));
+        LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(0, dp(48), 1);
+        params.setMargins(dp(3), dp(3), dp(3), dp(3));
+        control.setLayoutParams(params);
     }
 
     private void pickPhoto(ValueCallback<String> callback) {
