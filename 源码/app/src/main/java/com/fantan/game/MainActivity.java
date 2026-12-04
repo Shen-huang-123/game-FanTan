@@ -14,6 +14,7 @@ import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
 import android.net.Uri;
+import android.provider.MediaStore;
 import android.graphics.Color;
 import android.graphics.Typeface;
 import android.graphics.drawable.GradientDrawable;
@@ -369,14 +370,22 @@ public final class MainActivity extends Activity {
 
     private void pickPhoto(ValueCallback<String> callback) {
         if (photoCallback != null) return;
-        Intent picker = new Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType("image/*");
+        Intent[] pickers = {
+                new Intent(MediaStore.ACTION_PICK_IMAGES).setType("image/*"),
+                new Intent(Intent.ACTION_PICK).setDataAndType(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, "image/*"),
+                new Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType("image/*")
+        };
         photoCallback = callback;
-        try {
-            startActivityForResult(picker, PICK_AVATAR);
-        } catch (ActivityNotFoundException ignored) {
-            photoCallback = null;
-            toast("找不到可用的图片选择器");
+        for (Intent picker : pickers) {
+            try {
+                startActivityForResult(picker, PICK_AVATAR);
+                return;
+            } catch (ActivityNotFoundException | SecurityException ignored) {
+                // Try the next picker on devices without this activity.
+            }
         }
+        photoCallback = null;
+        toast("找不到可用的图片选择器");
     }
 
     @Override protected void onActivityResult(int requestCode, int resultCode, Intent data) {
