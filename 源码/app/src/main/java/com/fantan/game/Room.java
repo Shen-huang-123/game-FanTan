@@ -8,15 +8,22 @@ import java.net.InetSocketAddress;
 import java.net.NetworkInterface;
 import java.net.ServerSocket;
 import java.net.Socket;
+import java.util.Arrays;
 import java.util.Collections;
 import java.util.UUID;
+import org.json.JSONArray;
 import org.json.JSONException;
 import org.json.JSONObject;
 
 final class Room implements AutoCloseable {
     static final int PORT = 42707;
-    static final int PROTOCOL = 3;
+    static final int PROTOCOL = 4;
+    static final int AVATARS = 4;
+    static final int NAME_LIMIT = 12;
     private final String[] tokens;
+    private final String[] names;
+    private final int[] avatars;
+    private final boolean[] ready;
     private final int[] totals;
     private final boolean online;
     private ServerSocket listener;
@@ -28,6 +35,9 @@ final class Room implements AutoCloseable {
         this.online = online;
         totals = new int[count];
         tokens = new String[count];
+        names = new String[count];
+        avatars = new int[count];
+        ready = new boolean[count];
         tokens[0] = UUID.randomUUID().toString();
         if (online) {
             listener = new ServerSocket();
@@ -39,14 +49,28 @@ final class Room implements AutoCloseable {
                 throw error;
             }
             new Thread(this::listen, "Fantan room").start();
-        } else start();
+        }
     }
 
-    synchronized void start() {
-        if (closed || (game != null && game.phase != Game.Phase.OVER)) return;
-        game = new Game(totals);
+    private boolean waiting() {
+        return game == null || game.phase == Game.Phase.OVER;
+    }
+
+    private boolean canStart() {
+        if (closed || !waiting()) return false;
+        for (int i = 0; i < tokens.length; i++) {
+            if (tokens[i] != null && !ready[i]) return false;
+        }
+        return true;
+    }
+
+    private void start() {
+        String[] roundNames = new String[tokens.length];
+        for (int i = 0; i < tokens.length; i++) roundNames[i] = displayName(i);
+        game = new Game(totals, roundNames);
         game.player = round % totals.length;
         round++;
+        Arrays.fill(ready, false);
     }
 
     synchronized void tick() {
@@ -55,14 +79,44 @@ final class Room implements AutoCloseable {
         }
     }
 
-    synchronized JSONObject host(String action, int card, int expectedRound, long revision) throws JSONException {
+    synchronized JSONObject host(String action, int card, int expectedRound, long revision,
+                                 String name, int avatar) throws JSONException {
+        if (waiting()) updateProfile(0, name, avatar);
         apply(0, action, card, expectedRound, revision);
         return snapshot(0);
     }
 
+    static String cleanName(String name) {
+        String cleaned = name.replaceAll("[\\p{Cc}\\p{Cf}\\p{Zl}\\p{Zp}]", "").trim();
+        if (cleaned.codePointCount(0, cleaned.length()) <= NAME_LIMIT) return cleaned;
+        return cleaned.substring(0, cleaned.offsetByCodePoints(0, NAME_LIMIT)).trim();
+    }
+
+    private void updateProfile(int seat, String name, int avatar) {
+        names[seat] = cleanName(name);
+        if (avatar >= 0 && avatar < AVATARS) avatars[seat] = avatar;
+    }
+
+    private String displayName(int seat) {
+        if (tokens[seat] == null) return "电脑 " + (seat + 1);
+        return names[seat] == null || names[seat].isEmpty() ? "玩家 " + (seat + 1) : names[seat];
+    }
+
     private void apply(int seat, String action, int card, int expectedRound, long revision) throws JSONException {
-        if (game == null || action.isEmpty()) return;
-        if (expectedRound != round || revision != game.revision || !game.action(seat, action, card)) {
+        if (action.isEmpty()) return;
+        if (expectedRound == round && waiting()) {
+            if (action.equals("ready") || action.equals("unready")) {
+                ready[seat] = action.equals("ready");
+                return;
+            }
+            if (action.equals("start")) {
+                if (seat != 0) throw new JSONException("请等待房主开局");
+                if (!canStart()) throw new JSONException("还有玩家未准备");
+                start();
+                return;
+            }
+        }
+        if (waiting() || expectedRound != round || revision != game.revision || !game.action(seat, action, card)) {
             throw new JSONException("牌局已更新或当前不能执行该操作");
         }
     }
@@ -84,6 +138,16 @@ final class Room implements AutoCloseable {
             }
         }
         if (seat < 0) throw new JSONException(game == null ? "房间已满" : "对局已开始，请创建新房间");
+        if (command.optString("action").equals("leave")) {
+            tokens[seat] = null;
+            names[seat] = null;
+            avatars[seat] = 0;
+            ready[seat] = false;
+            return new JSONObject().put("protocol", PROTOCOL);
+        }
+        if (waiting() && command.has("name")) {
+            updateProfile(seat, command.optString("name"), command.optInt("avatar", avatars[seat]));
+        }
         apply(seat, command.optString("action"), command.optInt("card", -1),
                 command.optInt("round"), command.optLong("revision", -1));
         return snapshot(seat);
@@ -91,10 +155,18 @@ final class Room implements AutoCloseable {
 
     private JSONObject snapshot(int seat) throws JSONException {
         int joined = 0;
-        for (String token : tokens) if (token != null) joined++;
+        JSONArray members = new JSONArray();
+        for (int i = 0; i < tokens.length; i++) {
+            boolean computer = tokens[i] == null;
+            if (!computer) joined++;
+            members.put(new JSONObject().put("name", displayName(i))
+                    .put("avatar", computer ? 1 + (i - 1) % (AVATARS - 1) : avatars[i])
+                    .put("computer", computer).put("ready", computer || ready[i]));
+        }
         JSONObject state = game == null ? new JSONObject() : game.view(seat);
         return state.put("protocol", PROTOCOL).put("seat", seat).put("capacity", tokens.length).put("joined", joined)
-                .put("round", round).put("lobby", game == null).put("online", online);
+                .put("round", round).put("lobby", game == null).put("online", online)
+                .put("members", members).put("canStart", canStart());
     }
 
     private void listen() {

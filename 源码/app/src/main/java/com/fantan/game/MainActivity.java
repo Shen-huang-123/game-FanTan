@@ -2,6 +2,7 @@ package com.fantan.game;
 
 import android.app.Activity;
 import android.app.AlertDialog;
+import android.content.SharedPreferences;
 import android.content.res.ColorStateList;
 import android.graphics.Bitmap;
 import android.graphics.BitmapRegionDecoder;
@@ -15,6 +16,8 @@ import android.graphics.Typeface;
 import android.graphics.drawable.GradientDrawable;
 import android.graphics.drawable.RippleDrawable;
 import android.text.InputType;
+import android.text.InputFilter;
+import android.text.TextUtils;
 import android.view.Gravity;
 import android.view.View;
 import android.widget.Button;
@@ -48,6 +51,10 @@ public final class MainActivity extends Activity {
     private Room room;
     private JSONObject state;
     private String host, token, rendered = "";
+    private String nickname;
+    private int avatar;
+    private String pendingReady;
+    private int pendingRound;
     private int count = 4, selected = -1, session, latestPlaced = -1;
     private boolean busy, disconnected, focusPlaced;
 
@@ -55,6 +62,9 @@ public final class MainActivity extends Activity {
         super.onCreate(saved);
         getWindow().setStatusBarColor(TABLE);
         getWindow().setNavigationBarColor(TABLE);
+        SharedPreferences profile = getSharedPreferences("profile", MODE_PRIVATE);
+        nickname = Room.cleanName(profile.getString("nickname", ""));
+        avatar = Math.max(0, Math.min(Room.AVATARS - 1, profile.getInt("avatar", 0)));
         loadArtwork();
         showMenu();
         handler.postDelayed(pulse, 450);
@@ -164,9 +174,21 @@ public final class MainActivity extends Activity {
     private void leave() {
         session++;
         if (room != null) room.close();
+        if (host != null && token != null) {
+            String address = host, ticket = token;
+            network.submit(() -> {
+                try {
+                    Room.exchange(address, new JSONObject().put("protocol", Room.PROTOCOL)
+                            .put("token", ticket).put("action", "leave"));
+                } catch (IOException | JSONException ignored) {
+                    // Leaving remains available if the room is unreachable.
+                }
+            });
+        }
         room = null;
         host = token = null;
         state = null;
+        pendingReady = null;
         selected = -1;
         latestPlaced = -1;
         focusPlaced = false;
@@ -222,6 +244,72 @@ public final class MainActivity extends Activity {
         menuButton(menu, "单机开局", true, () -> create(false));
         menuButton(menu, "创建局域网房间", false, () -> create(true));
         menuButton(menu, "加入局域网房间", false, this::showJoin);
+        LinearLayout profileLine = row(menu);
+        profileLine.setGravity(Gravity.CENTER_VERTICAL);
+        profileLine.addView(avatarView(avatar, null), new LinearLayout.LayoutParams(dp(36), dp(36)));
+        TextView identity = label(profileLine, nickname.isEmpty() ? "我的资料" : nickname, 14, INK);
+        identity.setPadding(dp(8), 0, dp(6), 0);
+        identity.setSingleLine(true);
+        identity.setEllipsize(TextUtils.TruncateAt.END);
+        identity.setLayoutParams(new LinearLayout.LayoutParams(0, -2, 1));
+        button(profileLine, "编辑资料", false, this::editProfile);
+    }
+
+    private ImageView avatarView(int choice, String description) {
+        ImageView image = new ImageView(this);
+        image.setScaleType(ImageView.ScaleType.CENTER_CROP);
+        image.setBackground(panel(TABLE, TABLE, GOLD, 32));
+        image.setClipToOutline(true);
+        image.setContentDescription(description);
+        if (choice == 0) image.setImageResource(R.mipmap.ic_launcher);
+        else image.setImageBitmap(portraits[choice - 1]);
+        return image;
+    }
+
+    private void editProfile() {
+        LinearLayout form = new LinearLayout(this);
+        form.setOrientation(LinearLayout.VERTICAL);
+        form.setPadding(dp(20), dp(8), dp(20), dp(8));
+        EditText input = new EditText(this);
+        input.setSingleLine(true);
+        input.setFilters(new InputFilter[]{new InputFilter.LengthFilter(Room.NAME_LIMIT * 2)});
+        input.setHint("昵称，最多 12 个字符");
+        input.setText(nickname);
+        form.addView(input, new LinearLayout.LayoutParams(-1, -2));
+        label(form, "选择头像", 15, INK);
+        LinearLayout choices = row(form);
+        int[] picked = {avatar};
+        for (int i = 0; i < Room.AVATARS; i++) {
+            int choice = i;
+            LinearLayout cell = new LinearLayout(this);
+            cell.setGravity(Gravity.CENTER);
+            cell.setPadding(dp(2), dp(3), dp(2), dp(3));
+            cell.setContentDescription("头像 " + (choice + 1));
+            cell.addView(avatarView(i, null), new LinearLayout.LayoutParams(dp(42), dp(42)));
+            cell.setBackground(panel(i == avatar ? RED : TABLE, TABLE, i == avatar ? GOLD : GOLD_DIM, 9));
+            cell.setSelected(i == avatar);
+            LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(0, dp(52), 1);
+            params.setMargins(dp(2), 0, dp(2), 0);
+            choices.addView(cell, params);
+            cell.setOnClickListener(view -> {
+                picked[0] = choice;
+                for (int index = 0; index < choices.getChildCount(); index++) {
+                    View option = choices.getChildAt(index);
+                    option.setSelected(index == choice);
+                    option.setBackground(panel(index == choice ? RED : TABLE, TABLE,
+                            index == choice ? GOLD : GOLD_DIM, 9));
+                }
+            });
+        }
+        new AlertDialog.Builder(this).setTitle("编辑资料").setView(form)
+                .setNegativeButton("取消", null).setPositiveButton("保存", (dialog, which) -> {
+                    nickname = Room.cleanName(input.getText().toString());
+                    avatar = picked[0];
+                    getSharedPreferences("profile", MODE_PRIVATE).edit()
+                            .putString("nickname", nickname).putInt("avatar", avatar).apply();
+                    if (room != null) local("");
+                    else if (host == null) showMenu();
+                }).show();
     }
 
     private void menuButton(LinearLayout parent, String title, boolean primary, Runnable click) {
@@ -281,17 +369,24 @@ public final class MainActivity extends Activity {
     private void local(String move) {
         try {
             accept(room.host(move, selected, state == null ? 0 : state.optInt("round"),
-                    state == null ? -1 : state.optLong("revision", -1)));
+                    state == null ? -1 : state.optLong("revision", -1), nickname, avatar));
         } catch (JSONException error) {
             toast(error.getMessage());
         }
     }
 
     private void remote(boolean join, String move) {
-        if (busy) return;
+        if (busy) {
+            if (move.equals("ready") || move.equals("unready")) {
+                pendingReady = move;
+                pendingRound = state.optInt("round");
+            }
+            return;
+        }
         JSONObject command = new JSONObject();
         try {
             command.put("protocol", Room.PROTOCOL).put("token", token).put("join", join).put("action", move).put("card", selected)
+                    .put("name", nickname).put("avatar", avatar)
                     .put("round", state == null ? 0 : state.optInt("round"))
                     .put("revision", state == null ? -1 : state.optLong("revision", -1));
         } catch (JSONException error) {
@@ -324,6 +419,14 @@ public final class MainActivity extends Activity {
                 if (!join && reply == null && !disconnected) {
                     disconnected = true;
                     refresh();
+                }
+                if (pendingReady != null && !disconnected && state != null) {
+                    String pending = pendingReady;
+                    pendingReady = null;
+                    if (state.optInt("round") == pendingRound
+                            && (state.optBoolean("lobby") || state.optString("phase").equals("OVER"))) {
+                        remote(false, pending);
+                    }
                 }
             });
         });
@@ -375,13 +478,14 @@ public final class MainActivity extends Activity {
         button(title, "退出", false, this::leave);
         if (disconnected) label(content, "连接中断 · 正在重连", 16, 0xffffbd80);
         if (state.optBoolean("lobby")) {
-            heading("局域网房间");
-            label(content, "已加入 " + state.optInt("joined") + " / " + state.optInt("capacity"), 19, INK);
-            if (room != null) {
+            boolean online = state.optBoolean("online");
+            heading(online ? "局域网房间" : "单机房间");
+            if (online && room != null) {
                 label(content, "房主 IP  " + Room.addresses(), 16, MUTED);
                 label(content, "请让好友连接同一 Wi-Fi，再输入这个地址。空位由电脑补齐。", 15, MUTED);
-                menuButton(content, "开始游戏", true, () -> { room.start(); local(""); });
-            } else label(content, "等待房主开局", 16, MUTED);
+            }
+            renderLobbyMembers();
+            readyControls(true);
             return;
         }
 
@@ -412,11 +516,13 @@ public final class MainActivity extends Activity {
 
         if (phase.equals("OVER")) {
             label(content, state.optString("result"), 20, INK);
-            if (room != null) menuButton(content, "下一局", true, () -> { room.start(); local(""); });
-            else label(content, "等待房主开始下一局", 15, MUTED);
+            readyControls(false);
         } else if (seat == turn && !disconnected) {
             actions(phase);
-        } else label(content, "等待玩家 " + (turn + 1), 16, MUTED);
+        } else {
+            String next = state.optJSONArray("members").optJSONObject(turn).optString("name");
+            label(content, "等待 " + next, 16, MUTED);
+        }
 
         if (boardX < 0) {
             HorizontalScrollView scroll = boardScroll;
@@ -438,6 +544,46 @@ public final class MainActivity extends Activity {
         restoreScroll(seatsScroll, seatsX);
     }
 
+    private void renderLobbyMembers() {
+        JSONArray members = state.optJSONArray("members");
+        int localSeat = state.optInt("seat");
+        for (int i = 0; i < members.length(); i++) {
+            JSONObject member = members.optJSONObject(i);
+            LinearLayout line = row(content);
+            line.setGravity(Gravity.CENTER_VERTICAL);
+            line.setPadding(dp(8), dp(3), dp(8), dp(3));
+            line.addView(avatarView(member.optInt("avatar"), null), new LinearLayout.LayoutParams(dp(36), dp(36)));
+            String name = member.optString("name");
+            if (i == localSeat) name += "（你）";
+            if (i == 0) name += " · 房主";
+            TextView title = label(line, name, 15, INK);
+            title.setPadding(dp(8), 0, dp(4), 0);
+            title.setSingleLine(true);
+            title.setEllipsize(TextUtils.TruncateAt.END);
+            title.setLayoutParams(new LinearLayout.LayoutParams(0, -2, 1));
+            label(line, member.optBoolean("computer") ? "自动准备"
+                    : member.optBoolean("ready") ? "已准备" : "未准备", 13,
+                    member.optBoolean("ready") ? GOLD : MUTED);
+        }
+    }
+
+    private void readyControls(boolean firstRound) {
+        if (disconnected) return;
+        int seat = state.optInt("seat");
+        boolean isReady = state.optJSONArray("members").optJSONObject(seat).optBoolean("ready");
+        LinearLayout row = row(content);
+        button(row, "编辑资料", false, this::editProfile);
+        button(row, isReady ? "取消准备" : "准备", !isReady, () -> move(isReady ? "unready" : "ready"));
+        boolean everyoneReady = state.optBoolean("canStart");
+        if (seat == 0) {
+            Button start = button(content, firstRound ? "开始游戏" : "开始下一局", everyoneReady, () -> move("start"));
+            start.setEnabled(everyoneReady);
+            if (!everyoneReady) start.setAlpha(.55f);
+        } else if (isReady) {
+            label(content, everyoneReady ? "全员已准备，等待房主开局" : "等待其他玩家准备", 15, MUTED);
+        }
+    }
+
     private void restoreScroll(HorizontalScrollView view, int x) {
         if (x != 0) view.post(() -> view.scrollTo(x, 0));
     }
@@ -453,6 +599,7 @@ public final class MainActivity extends Activity {
 
     private void renderSeats(int seat, int turn, String phase) {
         JSONArray players = state.optJSONArray("players");
+        JSONArray members = state.optJSONArray("members");
         seatsScroll = scroller(content);
         LinearLayout seats = new LinearLayout(this);
         seatsScroll.addView(seats);
@@ -461,7 +608,8 @@ public final class MainActivity extends Activity {
                 (getResources().getDisplayMetrics().widthPixels - dp(28)) / visibleSeats - dp(5));
         for (int i = 0; i < players.length(); i++) {
             JSONObject player = players.optJSONObject(i);
-            String name = i == seat ? "你" : "玩家 " + (i + 1);
+            JSONObject member = members.optJSONObject(i);
+            String name = member.optString("name");
             String details = player.has("score") ? player.optInt("score") + " 分" : player.optInt("count") + " 张";
             boolean active = turn == i && !phase.equals("OVER");
             LinearLayout badge = new LinearLayout(this);
@@ -472,14 +620,14 @@ public final class MainActivity extends Activity {
             LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(seatWidth, -2);
             params.setMargins(0, 0, dp(5), dp(8));
             seats.addView(badge, params);
-            ImageView portrait = new ImageView(this);
-            portrait.setScaleType(ImageView.ScaleType.CENTER_CROP);
-            portrait.setBackground(panel(TABLE, TABLE, GOLD, 24));
-            portrait.setClipToOutline(true);
-            if (i == seat) portrait.setImageResource(R.mipmap.ic_launcher);
-            else portrait.setImageBitmap(portraits[i % portraits.length]);
+            ImageView portrait = avatarView(member.optInt("avatar"), i == seat ? "你的头像" : null);
             badge.addView(portrait, new LinearLayout.LayoutParams(dp(42), dp(42)));
-            label(badge, name + " · " + details, 11, INK).setGravity(Gravity.CENTER);
+            TextView nameView = label(badge, name, 12, INK);
+            nameView.setSingleLine(true);
+            nameView.setEllipsize(TextUtils.TruncateAt.END);
+            nameView.setGravity(Gravity.CENTER);
+            String status = phase.equals("OVER") ? member.optBoolean("ready") ? " · 已准备" : " · 未准备" : "";
+            label(badge, details + status, 10, MUTED).setGravity(Gravity.CENTER);
             label(badge, "累计 " + player.optInt("total"), 11, active ? GOLD : MUTED).setGravity(Gravity.CENTER);
         }
     }

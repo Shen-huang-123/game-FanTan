@@ -10,6 +10,7 @@ import org.json.JSONObject;
 final class Game {
     enum Phase { READY, PLAY, PAIR, FOURTH, OVER }
     final int[] totals;
+    final String[] names;
     final List<List<Integer>> hands = new ArrayList<>();
     final List<Integer> deck = new ArrayList<>();
     final int[] low = new int[4], high = new int[4];
@@ -19,8 +20,9 @@ final class Game {
     String result = "";
     long revision;
 
-    Game(int[] totals) {
+    Game(int[] totals, String[] names) {
         this.totals = totals;
+        this.names = names;
         for (int ignored : totals) hands.add(new ArrayList<>());
         for (int card = 0; card < 54; card++) deck.add(card);
         Collections.shuffle(deck);
@@ -180,7 +182,7 @@ final class Game {
         }
         if (loss != 0) {
             totals[player] -= loss;
-            result = "玩家 " + (player + 1) + " 叫停失败 · −" + loss + " 点";
+            result = names[player] + " 叫停失败 · −" + loss + " 点";
         } else {
             int gain = 0;
             for (int i = 0; i < scores.length; i++) {
@@ -195,7 +197,7 @@ final class Game {
                 gain += payment;
             }
             totals[player] += gain;
-            result = "玩家 " + (player + 1) + " 叫停成功 · +" + gain + " 点";
+            result = names[player] + " 叫停成功 · +" + gain + " 点";
         }
         phase = Phase.OVER;
     }
