@@ -18,6 +18,7 @@ import android.net.Uri;
 import android.provider.MediaStore;
 import android.graphics.Color;
 import android.graphics.Typeface;
+import android.graphics.drawable.Drawable;
 import android.graphics.drawable.GradientDrawable;
 import android.graphics.drawable.RippleDrawable;
 import android.text.InputType;
@@ -47,8 +48,8 @@ import org.json.JSONObject;
 
 public final class MainActivity extends Activity {
     private static final int PICK_AVATAR = 701;
-    private static final int INK = 0xffffedcf, MUTED = 0xffc9bd9f, TABLE = 0xff101e18;
-    private static final int GOLD = 0xffdec087, GOLD_DIM = 0xff776541;
+    private static final int INK = LobbyArt.INK, MUTED = 0xffc9bd9f, TABLE = LobbyArt.GREEN;
+    private static final int GOLD = LobbyArt.GOLD, GOLD_DIM = 0xff776541;
     private static final int RED = 0xff952b30, GREEN = 0xff214739;
     private static final String[] SUITS = {"♠", "♥", "♣", "♦"};
     private static final int[] PORTRAIT_RESOURCES = {
@@ -137,7 +138,8 @@ public final class MainActivity extends Activity {
     private void page(boolean menu) {
         ScrollView scroll = new ScrollView(this);
         scroll.setFillViewport(true);
-        scroll.setBackground(panel(0xff28191d, TABLE, Color.TRANSPARENT, 0));
+        scroll.setBackground(menu ? panel(TABLE, LobbyArt.BLACK, Color.TRANSPARENT, 0)
+                : panel(0xff28191d, TABLE, Color.TRANSPARENT, 0));
         content = new LinearLayout(this);
         content.setOrientation(LinearLayout.VERTICAL);
         if (!menu) content.setPadding(dp(14), dp(12), dp(14), dp(14));
@@ -220,10 +222,12 @@ public final class MainActivity extends Activity {
     }
 
     private void showMenu() {
+        float density = getResources().getDisplayMetrics().density;
         page(true);
         if (menuIllustration != null) {
             ImageView illustration = new ImageView(this);
             illustration.setImageBitmap(menuIllustration);
+            illustration.setForeground(LobbyArt.hero(density));
             illustration.setScaleType(ImageView.ScaleType.MATRIX);
             illustration.addOnLayoutChangeListener((view, left, top, right, bottom, a, b, c, d) -> {
                 float scale = Math.max((float) illustration.getWidth() / menuIllustration.getWidth(),
@@ -234,20 +238,22 @@ public final class MainActivity extends Activity {
                 illustration.setImageMatrix(crop);
             });
             illustration.setContentDescription("贴7");
-            int heroHeight = Math.max(dp(245), Math.min(dp(480), getResources().getDisplayMetrics().heightPixels / 2));
+            int screenHeight = getResources().getDisplayMetrics().heightPixels;
+            int heroHeight = Math.max(dp(220), Math.min(dp(480), Math.min(screenHeight / 2, screenHeight - dp(350))));
             content.addView(illustration, new LinearLayout.LayoutParams(-1, heroHeight));
         } else heading("贴7");
 
         LinearLayout menu = new LinearLayout(this);
         menu.setOrientation(LinearLayout.VERTICAL);
-        menu.setPadding(dp(16), dp(10), dp(16), dp(12));
-        menu.setBackground(panel(0xff234334, TABLE, GOLD_DIM, 18));
+        menu.setPadding(dp(13), dp(9), dp(13), dp(12));
+        menu.setBackground(LobbyArt.menuPanel(density));
         LinearLayout.LayoutParams menuParams = new LinearLayout.LayoutParams(-1, -2);
-        menuParams.setMargins(dp(12), dp(5), dp(12), dp(14));
+        menuParams.setMargins(dp(11), 0, dp(11), dp(13));
         content.addView(menu, menuParams);
         TextView seatsTitle = label(menu, "桌人数", 19, GOLD);
         seatsTitle.setGravity(Gravity.CENTER);
         seatsTitle.setTypeface(Typeface.DEFAULT, Typeface.BOLD);
+        seatsTitle.setBackground(LobbyArt.heading(density));
         LinearLayout choices = row(menu);
         for (int i = 2; i <= 6; i++) {
             final int seats = i;
@@ -257,23 +263,60 @@ public final class MainActivity extends Activity {
             });
             choice.setSelected(i == count);
             choice.setContentDescription(i + " 人" + (i == count ? "，已选" : ""));
+            choice.setBackground(menuRipple(LobbyArt.seat(density, i == count)));
+            choice.setTypeface(Typeface.create("serif", Typeface.BOLD));
+            choice.setTextSize(19);
             LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(0, dp(48), 1);
             params.setMargins(dp(3), dp(4), dp(3), dp(8));
             choice.setLayoutParams(params);
-            choice.setPadding(0, 0, 0, 0);
+            choice.setPadding(0, 0, 0, dp(5));
         }
-        menuButton(menu, "单机开局", true, () -> create(false));
-        menuButton(menu, "创建局域网房间", false, () -> create(true));
-        menuButton(menu, "加入局域网房间", false, this::showJoin);
+        lobbyButton(menu, "单机开局", LobbyArt.Symbol.CARDS, true, () -> create(false));
+        lobbyButton(menu, "创建局域网房间", LobbyArt.Symbol.HOST, false, () -> create(true));
+        lobbyButton(menu, "加入局域网房间", LobbyArt.Symbol.JOIN, false, this::showJoin);
         LinearLayout profileLine = row(menu);
         profileLine.setGravity(Gravity.CENTER_VERTICAL);
+        profileLine.setBackground(LobbyArt.profile(density));
+        profileLine.setPadding(dp(17), dp(3), dp(15), dp(3));
+        LinearLayout.LayoutParams profileParams = new LinearLayout.LayoutParams(-1, dp(54));
+        profileParams.setMargins(0, dp(6), 0, 0);
+        profileLine.setLayoutParams(profileParams);
         profileLine.addView(avatarView(avatar, photo, null), new LinearLayout.LayoutParams(dp(36), dp(36)));
         TextView identity = label(profileLine, nickname, 14, INK);
         identity.setPadding(dp(8), 0, dp(6), 0);
         identity.setSingleLine(true);
         identity.setEllipsize(TextUtils.TruncateAt.END);
         identity.setLayoutParams(new LinearLayout.LayoutParams(0, -2, 1));
-        button(profileLine, "编辑资料", false, this::editProfile);
+        Button edit = button(profileLine, "编辑资料", false, this::editProfile);
+        edit.setTextColor(GOLD);
+        edit.setTextSize(13);
+        edit.setPadding(dp(4), 0, dp(2), 0);
+        edit.setCompoundDrawablePadding(dp(5));
+        edit.setCompoundDrawablesRelative(lobbyIcon(LobbyArt.Symbol.EDIT, 14), null, null, null);
+        edit.setBackground(new RippleDrawable(ColorStateList.valueOf(0x35f2d9a5), null,
+                panel(0xffffffff, 0xffffffff, Color.TRANSPARENT, 6)));
+    }
+
+    private RippleDrawable menuRipple(Drawable artwork) {
+        return new RippleDrawable(ColorStateList.valueOf(0x3fffe4b3), artwork, null);
+    }
+
+    private Drawable lobbyIcon(LobbyArt.Symbol symbol, int size) {
+        Drawable icon = LobbyArt.icon(getResources().getDisplayMetrics().density, symbol);
+        icon.setBounds(0, 0, dp(size), dp(size));
+        return icon;
+    }
+
+    private void lobbyButton(LinearLayout parent, String title, LobbyArt.Symbol symbol, boolean primary, Runnable click) {
+        Button control = button(parent, title, primary, click);
+        LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(-1, dp(primary ? 54 : 48));
+        params.setMargins(0, dp(3), 0, dp(3));
+        control.setLayoutParams(params);
+        control.setTextSize(primary ? 18 : 15);
+        control.setPadding(dp(14), 0, dp(24), 0);
+        control.setCompoundDrawablePadding(dp(9));
+        control.setCompoundDrawablesRelative(lobbyIcon(symbol, primary ? 23 : 20), null, null, null);
+        control.setBackground(menuRipple(LobbyArt.button(getResources().getDisplayMetrics().density, primary)));
     }
 
     private ImageView avatarView(int choice, String thumbnail, String description) {

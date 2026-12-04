@@ -1,0 +1,283 @@
+package com.fantan.game;
+
+import android.graphics.Canvas;
+import android.graphics.ColorFilter;
+import android.graphics.LinearGradient;
+import android.graphics.Paint;
+import android.graphics.Path;
+import android.graphics.PixelFormat;
+import android.graphics.RadialGradient;
+import android.graphics.Rect;
+import android.graphics.RectF;
+import android.graphics.Shader;
+import android.graphics.drawable.Drawable;
+
+final class LobbyArt {
+    static final int INK = 0xfffff0d8;
+    static final int GOLD = 0xffd9b77c;
+    static final int GREEN = 0xff10271f;
+    static final int BLACK = 0xff080f0d;
+    private static final int RED = 0xffa52b38;
+
+    enum Symbol { CARDS, HOST, JOIN, EDIT }
+
+    private LobbyArt() {}
+
+    static Drawable hero(float density) {
+        return drawn(density, (canvas, paint, width, height) -> {
+            fill(paint, new LinearGradient(0, height * .77f, 0, height,
+                    new int[]{0x00080f0d, 0x9c080f0d, GREEN}, new float[]{0f, .53f, 1f}, Shader.TileMode.CLAMP));
+            canvas.drawRect(0, height * .77f, width, height, paint);
+            Path arc = new Path();
+            arc.moveTo(0, height - 4);
+            arc.cubicTo(width * .30f, height - 4, width * .30f, height - 17, width / 2, height - 17);
+            arc.cubicTo(width * .70f, height - 17, width * .70f, height - 4, width, height - 4);
+            stroke(paint, new LinearGradient(0, 0, width, 0,
+                    new int[]{0x22d9b77c, 0xfff7dca5, 0x22d9b77c}, null, Shader.TileMode.CLAMP), 1.1f);
+            canvas.drawPath(arc, paint);
+            diamond(canvas, paint, width / 2, height - 17, 3.2f, 0xfff7dca5);
+        });
+    }
+
+    static Drawable menuPanel(float density) {
+        return drawn(density, (canvas, paint, width, height) -> {
+            Path frame = bezel(new RectF(.75f, .75f, width - .75f, height - .75f), 15);
+            fill(paint, vertical(height, 0xff1a382b, GREEN, BLACK));
+            canvas.drawPath(frame, paint);
+            canvas.save();
+            canvas.clipPath(frame);
+            fill(paint, new RadialGradient(width * .50f, 0, width * .70f,
+                    new int[]{0x343b7251, 0x0010271f}, null, Shader.TileMode.CLAMP));
+            canvas.drawRect(0, 0, width, height, paint);
+            for (int y = 5; y < height; y += 12) {
+                for (int x = 4; x < width; x += 12) {
+                    float location = x + (y % 24 == 5 ? 0 : 6);
+                    diamond(canvas, paint, location, y, 2.9f, 0x0bd9b77c);
+                }
+            }
+            blossom(canvas, paint, 6, 12, 6.2f, 8);
+            blossom(canvas, paint, 19, 3, 4.4f, 23);
+            blossom(canvas, paint, width - 6, height - 11, 6.2f, 30);
+            blossom(canvas, paint, width - 20, height - 3, 4.4f, 6);
+            canvas.restore();
+            stroke(paint, vertical(height, 0xbad9b77c, 0x4dd9b77c, 0x92d9b77c), .9f);
+            canvas.drawPath(frame, paint);
+        });
+    }
+
+    static Drawable heading(float density) {
+        return drawn(density, (canvas, paint, width, height) -> {
+            float center = width / 2, y = height / 2;
+            if (center < 78) return;
+            stroke(paint, new LinearGradient(8, 0, width - 8, 0,
+                    new int[]{0x00d9b77c, 0xaae2c89b, 0x00d9b77c}, null, Shader.TileMode.CLAMP), .8f);
+            canvas.drawLine(8, y, center - 44, y, paint);
+            canvas.drawLine(center + 44, y, width - 8, y, paint);
+            diamond(canvas, paint, center - 44, y, 2.9f, GOLD);
+            diamond(canvas, paint, center + 44, y, 2.9f, GOLD);
+        });
+    }
+
+    static Drawable seat(float density, boolean selected) {
+        return drawn(density, (canvas, paint, width, height) -> {
+            if (selected) {
+                fill(paint, new RadialGradient(width / 2, height / 2, Math.max(width, height) * .61f,
+                        new int[]{0x9ce2a66c, 0x00e2a66c}, null, Shader.TileMode.CLAMP));
+                canvas.drawRect(0, 0, width, height, paint);
+            }
+            Path chip = bezel(new RectF(2, 2, width - 2, height - 2), 7);
+            fill(paint, selected ? vertical(height, RED, 0xff771e2a, 0xff44151c)
+                    : vertical(height, 0xff274638, GREEN, 0xff0b1a15));
+            canvas.drawPath(chip, paint);
+            stroke(paint, selected ? vertical(height, 0xffffe7ae, GOLD, 0xfff7c781)
+                    : vertical(height, 0xff927750, 0xff524e35, 0xff927750), selected ? 1.3f : .8f);
+            canvas.drawPath(chip, paint);
+            diamond(canvas, paint, width / 2, height - 8, 2.3f, selected ? 0xffffe1a4 : 0xff806a47);
+        });
+    }
+
+    static Drawable button(float density, boolean primary) {
+        return drawn(density, (canvas, paint, width, height) -> {
+            Path outer = bezel(new RectF(1, 1, width - 1, height - 1), primary ? 13 : 9);
+            fill(paint, primary ? vertical(height, 0xffd14d5a, RED, 0xff681c29, 0xff411018)
+                    : vertical(height, 0xff294d3b, 0xff173728, 0xff10231a));
+            canvas.drawPath(outer, paint);
+            if (primary) {
+                canvas.save();
+                canvas.clipPath(outer);
+                Path fold = new Path();
+                fold.moveTo(0, 0);
+                fold.lineTo(width, 0);
+                fold.lineTo(width, height * .25f);
+                fold.cubicTo(width * .64f, height * .64f, width * .24f, height * .16f, 0, height * .48f);
+                fold.close();
+                fill(paint, vertical(height, 0x38ffd4bc, 0x00ffd4bc));
+                canvas.drawPath(fold, paint);
+                fill(paint, new RadialGradient(width * .46f, 2, width * .58f,
+                        new int[]{0x38ffd28a, 0x00ffd28a}, null, Shader.TileMode.CLAMP));
+                canvas.drawRect(0, 0, width, height, paint);
+                canvas.restore();
+            }
+            stroke(paint, primary ? vertical(height, 0xffffe8b4, 0xffb38349, 0xffefc687)
+                    : vertical(height, 0xff9a8156, 0xff64583e, 0xff92774d), primary ? 1.6f : .9f);
+            canvas.drawPath(outer, paint);
+            if (primary) {
+                color(paint, 0x52ffdeb5);
+                paint.setStyle(Paint.Style.STROKE);
+                paint.setStrokeWidth(.7f);
+                canvas.drawPath(bezel(new RectF(4, 4, width - 4, height - 4), 10), paint);
+            }
+            color(paint, primary ? 0x80f2c888 : 0x65d9b77c);
+            paint.setStrokeWidth(.7f);
+            canvas.drawLine(46, height * .23f, 46, height * .77f, paint);
+            diamond(canvas, paint, width - 13, height / 2, primary ? 3 : 2.25f, primary ? GOLD : 0xff7d704e);
+        });
+    }
+
+    static Drawable profile(float density) {
+        return drawn(density, (canvas, paint, width, height) -> {
+            Path plate = bezel(new RectF(.6f, .6f, width - .6f, height - .6f), 10);
+            fill(paint, vertical(height, 0xff353222, 0xff172b22, BLACK));
+            canvas.drawPath(plate, paint);
+            stroke(paint, vertical(height, 0xffbc9b64, 0xff686043, 0xff9b7c50), .9f);
+            canvas.drawPath(plate, paint);
+            diamond(canvas, paint, 10, height / 2, 2.4f, GOLD);
+            diamond(canvas, paint, width - 10, height / 2, 2.4f, GOLD);
+        });
+    }
+
+    static Drawable icon(float density, Symbol symbol) {
+        return drawn(density, (canvas, paint, width, height) -> {
+            canvas.save();
+            canvas.scale(width / 24, height / 24);
+            color(paint, GOLD);
+            paint.setStrokeWidth(1.45f);
+            paint.setStrokeCap(Paint.Cap.ROUND);
+            paint.setStyle(Paint.Style.STROKE);
+            switch (symbol) {
+                case CARDS:
+                    canvas.save();
+                    canvas.rotate(-21, 9, 12);
+                    canvas.drawRoundRect(4, 3, 14, 19, 1.6f, 1.6f, paint);
+                    canvas.restore();
+                    canvas.rotate(12, 14, 13);
+                    color(paint, 0xffffe0a3);
+                    canvas.drawRoundRect(10, 4, 21, 21, 1.8f, 1.8f, paint);
+                    diamond(canvas, paint, 15.5f, 12.5f, 2.6f, 0xff8c2935);
+                    break;
+                case HOST:
+                    canvas.drawRoundRect(9, 3, 15, 9, 1, 1, paint);
+                    canvas.drawRoundRect(3, 15, 9, 21, 1, 1, paint);
+                    canvas.drawRoundRect(15, 15, 21, 21, 1, 1, paint);
+                    canvas.drawLine(12, 9, 12, 12, paint);
+                    canvas.drawLine(6, 12, 18, 12, paint);
+                    canvas.drawLine(6, 12, 6, 15, paint);
+                    canvas.drawLine(18, 12, 18, 15, paint);
+                    break;
+                case JOIN:
+                    canvas.drawCircle(10, 7, 3.2f, paint);
+                    canvas.drawArc(3, 12, 17, 24, 180, 180, false, paint);
+                    canvas.drawLine(17, 12, 22, 12, paint);
+                    canvas.drawLine(19.5f, 9.5f, 19.5f, 14.5f, paint);
+                    break;
+                case EDIT:
+                    Path pen = new Path();
+                    pen.moveTo(4, 20);
+                    pen.lineTo(5.5f, 14.2f);
+                    pen.lineTo(16.8f, 3);
+                    pen.lineTo(21, 7.2f);
+                    pen.lineTo(9.8f, 18.5f);
+                    pen.close();
+                    canvas.drawPath(pen, paint);
+                    canvas.drawLine(14.2f, 5.6f, 18.4f, 9.8f, paint);
+                    break;
+            }
+            canvas.restore();
+        });
+    }
+
+    private static LinearGradient vertical(float height, int... colors) {
+        return new LinearGradient(0, 0, 0, height, colors, null, Shader.TileMode.CLAMP);
+    }
+
+    private static void fill(Paint paint, Shader shader) {
+        paint.setColor(0xffffffff);
+        paint.setShader(shader);
+        paint.setStyle(Paint.Style.FILL);
+    }
+
+    private static void stroke(Paint paint, Shader shader, float width) {
+        fill(paint, shader);
+        paint.setStyle(Paint.Style.STROKE);
+        paint.setStrokeWidth(width);
+    }
+
+    private static void color(Paint paint, int value) {
+        paint.setShader(null);
+        paint.setColor(value);
+        paint.setStyle(Paint.Style.FILL);
+    }
+
+    private static Path bezel(RectF bounds, float corner) {
+        float l = bounds.left, r = bounds.right, t = bounds.top, b = bounds.bottom;
+        Path outline = new Path();
+        outline.moveTo(l + corner, t);
+        outline.lineTo(r - corner, t);
+        outline.quadTo(r - corner * .3f, t, r, t + corner);
+        outline.lineTo(r, b - corner);
+        outline.quadTo(r - corner * .3f, b, r - corner, b);
+        outline.lineTo(l + corner, b);
+        outline.quadTo(l + corner * .3f, b, l, b - corner);
+        outline.lineTo(l, t + corner);
+        outline.quadTo(l + corner * .3f, t, l + corner, t);
+        outline.close();
+        return outline;
+    }
+
+    private static void diamond(Canvas canvas, Paint paint, float x, float y, float size, int value) {
+        color(paint, value);
+        Path mark = new Path();
+        mark.moveTo(x, y - size);
+        mark.lineTo(x + size, y);
+        mark.lineTo(x, y + size);
+        mark.lineTo(x - size, y);
+        mark.close();
+        canvas.drawPath(mark, paint);
+    }
+
+    private static void blossom(Canvas canvas, Paint paint, float x, float y, float size, float rotation) {
+        canvas.save();
+        canvas.rotate(rotation, x, y);
+        color(paint, 0x9ce9a0b2);
+        RectF petal = new RectF(x - size * .31f, y - size, x + size * .31f, y - size * .10f);
+        for (int i = 0; i < 5; i++) {
+            canvas.drawOval(petal, paint);
+            canvas.rotate(72, x, y);
+        }
+        color(paint, 0xffe9bb8b);
+        canvas.drawCircle(x, y, .85f, paint);
+        canvas.restore();
+    }
+
+    private interface Surface {
+        void draw(Canvas canvas, Paint paint, float width, float height);
+    }
+
+    private static Drawable drawn(float density, Surface surface) {
+        return new Drawable() {
+            private final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
+            @Override public void draw(Canvas canvas) {
+                Rect bounds = getBounds();
+                if (bounds.isEmpty()) return;
+                canvas.save();
+                canvas.translate(bounds.left, bounds.top);
+                canvas.scale(density, density);
+                surface.draw(canvas, paint, bounds.width() / density, bounds.height() / density);
+                canvas.restore();
+            }
+            @Override public void setAlpha(int alpha) { }
+            @Override public void setColorFilter(ColorFilter filter) { }
+            @Override public int getOpacity() { return PixelFormat.TRANSLUCENT; }
+        };
+    }
+}
