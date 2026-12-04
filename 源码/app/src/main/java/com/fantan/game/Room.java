@@ -10,6 +10,7 @@ import java.net.ServerSocket;
 import java.net.Socket;
 import java.util.Arrays;
 import java.util.Collections;
+import java.util.Locale;
 import java.util.UUID;
 import org.json.JSONArray;
 import org.json.JSONException;
@@ -17,11 +18,14 @@ import org.json.JSONObject;
 
 final class Room implements AutoCloseable {
     static final int PORT = 42707;
-    static final int PROTOCOL = 4;
+    static final int PROTOCOL = 5;
     static final int AVATARS = 4;
+    static final int CUSTOM_AVATAR = AVATARS;
+    static final int MAX_AVATAR_TEXT = 8000;
     static final int NAME_LIMIT = 12;
     private final String[] tokens;
     private final String[] names;
+    private final String[] photos;
     private final int[] avatars;
     private final boolean[] ready;
     private final int[] totals;
@@ -36,6 +40,7 @@ final class Room implements AutoCloseable {
         totals = new int[count];
         tokens = new String[count];
         names = new String[count];
+        photos = new String[count];
         avatars = new int[count];
         ready = new boolean[count];
         tokens[0] = UUID.randomUUID().toString();
@@ -80,8 +85,8 @@ final class Room implements AutoCloseable {
     }
 
     synchronized JSONObject host(String action, int card, int expectedRound, long revision,
-                                 String name, int avatar) throws JSONException {
-        if (waiting()) updateProfile(0, name, avatar);
+                                 String name, int avatar, String photo) throws JSONException {
+        if (waiting()) updateProfile(0, name, avatar, photo);
         apply(0, action, card, expectedRound, revision);
         return snapshot(0);
     }
@@ -92,14 +97,25 @@ final class Room implements AutoCloseable {
         return cleaned.substring(0, cleaned.offsetByCodePoints(0, NAME_LIMIT)).trim();
     }
 
-    private void updateProfile(int seat, String name, int avatar) {
+    private void updateProfile(int seat, String name, int avatar, String photo) {
         names[seat] = cleanName(name);
-        if (avatar >= 0 && avatar < AVATARS) avatars[seat] = avatar;
+        if (avatar >= 0 && avatar < AVATARS) {
+            avatars[seat] = avatar;
+            photos[seat] = null;
+        } else if (avatar == CUSTOM_AVATAR) {
+            if (photo.equals(photos[seat])) return;
+            if (photo.length() >= 4 && photo.length() <= MAX_AVATAR_TEXT
+                    && photo.length() % 4 == 0 && photo.matches("[A-Za-z0-9+/]+={0,2}")) {
+                avatars[seat] = avatar;
+                photos[seat] = photo;
+            }
+        }
     }
 
     private String displayName(int seat) {
         if (tokens[seat] == null) return "电脑 " + (seat + 1);
-        return names[seat] == null || names[seat].isEmpty() ? "玩家 " + (seat + 1) : names[seat];
+        return names[seat] == null || names[seat].isEmpty()
+                ? String.format(Locale.ROOT, "用户%03d", seat + 1) : names[seat];
     }
 
     private void apply(int seat, String action, int card, int expectedRound, long revision) throws JSONException {
@@ -142,11 +158,13 @@ final class Room implements AutoCloseable {
             tokens[seat] = null;
             names[seat] = null;
             avatars[seat] = 0;
+            photos[seat] = null;
             ready[seat] = false;
             return new JSONObject().put("protocol", PROTOCOL);
         }
         if (waiting() && command.has("name")) {
-            updateProfile(seat, command.optString("name"), command.optInt("avatar", avatars[seat]));
+            updateProfile(seat, command.optString("name"), command.optInt("avatar", avatars[seat]),
+                    command.optString("photo"));
         }
         apply(seat, command.optString("action"), command.optInt("card", -1),
                 command.optInt("round"), command.optLong("revision", -1));
@@ -161,7 +179,8 @@ final class Room implements AutoCloseable {
             if (!computer) joined++;
             members.put(new JSONObject().put("name", displayName(i))
                     .put("avatar", computer ? 1 + (i - 1) % (AVATARS - 1) : avatars[i])
-                    .put("computer", computer).put("ready", computer || ready[i]));
+                    .put("computer", computer).put("ready", computer || ready[i])
+                    .put("photo", photos[i]));
         }
         JSONObject state = game == null ? new JSONObject() : game.view(seat);
         return state.put("protocol", PROTOCOL).put("seat", seat).put("capacity", tokens.length).put("joined", joined)

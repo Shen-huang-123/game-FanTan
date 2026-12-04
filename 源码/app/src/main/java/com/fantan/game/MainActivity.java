@@ -2,6 +2,8 @@ package com.fantan.game;
 
 import android.app.Activity;
 import android.app.AlertDialog;
+import android.content.ActivityNotFoundException;
+import android.content.Intent;
 import android.content.SharedPreferences;
 import android.content.res.ColorStateList;
 import android.graphics.Bitmap;
@@ -11,6 +13,7 @@ import android.graphics.Rect;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
+import android.net.Uri;
 import android.graphics.Color;
 import android.graphics.Typeface;
 import android.graphics.drawable.GradientDrawable;
@@ -18,6 +21,7 @@ import android.graphics.drawable.RippleDrawable;
 import android.text.InputType;
 import android.text.InputFilter;
 import android.text.TextUtils;
+import android.util.LruCache;
 import android.view.Gravity;
 import android.view.View;
 import android.widget.Button;
@@ -28,9 +32,11 @@ import android.widget.LinearLayout;
 import android.widget.ScrollView;
 import android.widget.TextView;
 import android.widget.Toast;
+import android.webkit.ValueCallback;
 import java.io.IOException;
 import java.io.InputStream;
 import java.util.UUID;
+import java.util.concurrent.ThreadLocalRandom;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import org.json.JSONArray;
@@ -38,6 +44,7 @@ import org.json.JSONException;
 import org.json.JSONObject;
 
 public final class MainActivity extends Activity {
+    private static final int PICK_AVATAR = 701;
     private static final int INK = 0xffffedcf, MUTED = 0xffc9bd9f, TABLE = 0xff101e18;
     private static final int GOLD = 0xffdec087, GOLD_DIM = 0xff776541;
     private static final int RED = 0xff952b30, GREEN = 0xff214739;
@@ -48,11 +55,13 @@ public final class MainActivity extends Activity {
     private HorizontalScrollView boardScroll, handScroll, seatsScroll;
     private Bitmap menuIllustration;
     private final Bitmap[] portraits = new Bitmap[3];
+    private final LruCache<String, Bitmap> avatarCache = new LruCache<>(12);
     private Room room;
     private JSONObject state;
     private String host, token, rendered = "";
-    private String nickname;
+    private String nickname, defaultNickname, photo;
     private int avatar;
+    private ValueCallback<String> photoCallback;
     private String pendingReady;
     private int pendingRound;
     private int count = 4, selected = -1, session, latestPlaced = -1;
@@ -63,8 +72,16 @@ public final class MainActivity extends Activity {
         getWindow().setStatusBarColor(TABLE);
         getWindow().setNavigationBarColor(TABLE);
         SharedPreferences profile = getSharedPreferences("profile", MODE_PRIVATE);
+        defaultNickname = profile.getString("defaultNickname", "");
+        if (defaultNickname.isEmpty()) {
+            defaultNickname = "用户" + ThreadLocalRandom.current().nextInt(100, 1000);
+            profile.edit().putString("defaultNickname", defaultNickname).apply();
+        }
         nickname = Room.cleanName(profile.getString("nickname", ""));
-        avatar = Math.max(0, Math.min(Room.AVATARS - 1, profile.getInt("avatar", 0)));
+        if (nickname.isEmpty()) nickname = defaultNickname;
+        avatar = Math.max(0, Math.min(Room.CUSTOM_AVATAR, profile.getInt("avatar", 0)));
+        photo = profile.getString("photo", "");
+        if (avatar == Room.CUSTOM_AVATAR && photo.isEmpty()) avatar = 0;
         loadArtwork();
         showMenu();
         handler.postDelayed(pulse, 450);
@@ -246,8 +263,8 @@ public final class MainActivity extends Activity {
         menuButton(menu, "加入局域网房间", false, this::showJoin);
         LinearLayout profileLine = row(menu);
         profileLine.setGravity(Gravity.CENTER_VERTICAL);
-        profileLine.addView(avatarView(avatar, null), new LinearLayout.LayoutParams(dp(36), dp(36)));
-        TextView identity = label(profileLine, nickname.isEmpty() ? "我的资料" : nickname, 14, INK);
+        profileLine.addView(avatarView(avatar, photo, null), new LinearLayout.LayoutParams(dp(36), dp(36)));
+        TextView identity = label(profileLine, nickname, 14, INK);
         identity.setPadding(dp(8), 0, dp(6), 0);
         identity.setSingleLine(true);
         identity.setEllipsize(TextUtils.TruncateAt.END);
@@ -255,15 +272,30 @@ public final class MainActivity extends Activity {
         button(profileLine, "编辑资料", false, this::editProfile);
     }
 
-    private ImageView avatarView(int choice, String description) {
+    private ImageView avatarView(int choice, String thumbnail, String description) {
         ImageView image = new ImageView(this);
         image.setScaleType(ImageView.ScaleType.CENTER_CROP);
         image.setBackground(panel(TABLE, TABLE, GOLD, 32));
         image.setClipToOutline(true);
         image.setContentDescription(description);
-        if (choice == 0) image.setImageResource(R.mipmap.ic_launcher);
-        else image.setImageBitmap(portraits[choice - 1]);
+        displayAvatar(image, choice, thumbnail);
         return image;
+    }
+
+    private void displayAvatar(ImageView image, int choice, String thumbnail) {
+        if (choice == Room.CUSTOM_AVATAR && !thumbnail.isEmpty()) {
+            Bitmap bitmap = avatarCache.get(thumbnail);
+            if (bitmap == null) {
+                bitmap = AvatarPhoto.decodeThumbnail(thumbnail);
+                if (bitmap != null) avatarCache.put(thumbnail, bitmap);
+            }
+            if (bitmap != null) {
+                image.setImageBitmap(bitmap);
+                return;
+            }
+        }
+        if (choice > 0 && choice < Room.AVATARS) image.setImageBitmap(portraits[choice - 1]);
+        else image.setImageResource(R.mipmap.ic_launcher);
     }
 
     private void editProfile() {
@@ -279,13 +311,14 @@ public final class MainActivity extends Activity {
         label(form, "选择头像", 15, INK);
         LinearLayout choices = row(form);
         int[] picked = {avatar};
+        String[] pickedPhoto = {photo};
         for (int i = 0; i < Room.AVATARS; i++) {
             int choice = i;
             LinearLayout cell = new LinearLayout(this);
             cell.setGravity(Gravity.CENTER);
             cell.setPadding(dp(2), dp(3), dp(2), dp(3));
             cell.setContentDescription("头像 " + (choice + 1));
-            cell.addView(avatarView(i, null), new LinearLayout.LayoutParams(dp(42), dp(42)));
+            cell.addView(avatarView(i, "", null), new LinearLayout.LayoutParams(dp(42), dp(42)));
             cell.setBackground(panel(i == avatar ? RED : TABLE, TABLE, i == avatar ? GOLD : GOLD_DIM, 9));
             cell.setSelected(i == avatar);
             LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(0, dp(52), 1);
@@ -301,15 +334,75 @@ public final class MainActivity extends Activity {
                 }
             });
         }
-        new AlertDialog.Builder(this).setTitle("编辑资料").setView(form)
-                .setNegativeButton("取消", null).setPositiveButton("保存", (dialog, which) -> {
+        LinearLayout custom = row(form);
+        custom.setGravity(Gravity.CENTER_VERTICAL);
+        ImageView preview = avatarView(Room.CUSTOM_AVATAR, photo, "自定义头像预览");
+        custom.addView(preview, new LinearLayout.LayoutParams(dp(42), dp(42)));
+        preview.setVisibility(photo.isEmpty() ? View.GONE : View.VISIBLE);
+        ValueCallback<String> usePhoto = value -> {
+            pickedPhoto[0] = value;
+            picked[0] = Room.CUSTOM_AVATAR;
+            displayAvatar(preview, Room.CUSTOM_AVATAR, value);
+            preview.setVisibility(View.VISIBLE);
+            for (int index = 0; index < choices.getChildCount(); index++) {
+                View option = choices.getChildAt(index);
+                option.setSelected(false);
+                option.setBackground(panel(TABLE, TABLE, GOLD_DIM, 9));
+            }
+        };
+        preview.setOnClickListener(view -> usePhoto.onReceiveValue(pickedPhoto[0]));
+        button(custom, "从相册选择", false, () -> pickPhoto(usePhoto));
+        AlertDialog dialog = new AlertDialog.Builder(this).setTitle("编辑资料").setView(form)
+                .setNegativeButton("取消", null).setPositiveButton("保存", (confirmation, which) -> {
                     nickname = Room.cleanName(input.getText().toString());
+                    if (nickname.isEmpty()) nickname = defaultNickname;
                     avatar = picked[0];
+                    photo = pickedPhoto[0];
                     getSharedPreferences("profile", MODE_PRIVATE).edit()
-                            .putString("nickname", nickname).putInt("avatar", avatar).apply();
+                            .putString("nickname", nickname).putInt("avatar", avatar).putString("photo", photo).apply();
                     if (room != null) local("");
                     else if (host == null) showMenu();
-                }).show();
+                }).create();
+        dialog.setOnDismissListener(ignored -> photoCallback = null);
+        dialog.show();
+    }
+
+    private void pickPhoto(ValueCallback<String> callback) {
+        if (photoCallback != null) return;
+        Intent picker = new Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType("image/*");
+        photoCallback = callback;
+        try {
+            startActivityForResult(picker, PICK_AVATAR);
+        } catch (ActivityNotFoundException ignored) {
+            photoCallback = null;
+            toast("找不到可用的图片选择器");
+        }
+    }
+
+    @Override protected void onActivityResult(int requestCode, int resultCode, Intent data) {
+        super.onActivityResult(requestCode, resultCode, data);
+        if (requestCode != PICK_AVATAR || photoCallback == null) return;
+        Uri uri = resultCode == RESULT_OK && data != null ? data.getData() : null;
+        if (uri == null) {
+            photoCallback = null;
+            return;
+        }
+        ValueCallback<String> callback = photoCallback;
+        network.submit(() -> {
+            String thumbnail;
+            try {
+                thumbnail = AvatarPhoto.importPhoto(getContentResolver(), uri);
+            } catch (IOException | RuntimeException ignored) {
+                thumbnail = "";
+            }
+            String value = thumbnail;
+            handler.post(() -> {
+                if (photoCallback != callback) return;
+                photoCallback = null;
+                if (value.isEmpty()) toast("无法读取这张图片，请试试其他照片");
+                else callback.onReceiveValue(value);
+            });
+        });
     }
 
     private void menuButton(LinearLayout parent, String title, boolean primary, Runnable click) {
@@ -369,7 +462,7 @@ public final class MainActivity extends Activity {
     private void local(String move) {
         try {
             accept(room.host(move, selected, state == null ? 0 : state.optInt("round"),
-                    state == null ? -1 : state.optLong("revision", -1), nickname, avatar));
+                    state == null ? -1 : state.optLong("revision", -1), nickname, avatar, photo));
         } catch (JSONException error) {
             toast(error.getMessage());
         }
@@ -389,6 +482,8 @@ public final class MainActivity extends Activity {
                     .put("name", nickname).put("avatar", avatar)
                     .put("round", state == null ? 0 : state.optInt("round"))
                     .put("revision", state == null ? -1 : state.optLong("revision", -1));
+            if (avatar == Room.CUSTOM_AVATAR && (state == null || state.optBoolean("lobby")
+                    || state.optString("phase").equals("OVER"))) command.put("photo", photo);
         } catch (JSONException error) {
             toast(error.getMessage());
             return;
@@ -552,7 +647,7 @@ public final class MainActivity extends Activity {
             LinearLayout line = row(content);
             line.setGravity(Gravity.CENTER_VERTICAL);
             line.setPadding(dp(8), dp(3), dp(8), dp(3));
-            line.addView(avatarView(member.optInt("avatar"), null), new LinearLayout.LayoutParams(dp(36), dp(36)));
+            line.addView(avatarView(member.optInt("avatar"), member.optString("photo"), null), new LinearLayout.LayoutParams(dp(36), dp(36)));
             String name = member.optString("name");
             if (i == localSeat) name += "（你）";
             if (i == 0) name += " · 房主";
@@ -620,7 +715,7 @@ public final class MainActivity extends Activity {
             LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(seatWidth, -2);
             params.setMargins(0, 0, dp(5), dp(8));
             seats.addView(badge, params);
-            ImageView portrait = avatarView(member.optInt("avatar"), i == seat ? "你的头像" : null);
+            ImageView portrait = avatarView(member.optInt("avatar"), member.optString("photo"), i == seat ? "你的头像" : null);
             badge.addView(portrait, new LinearLayout.LayoutParams(dp(42), dp(42)));
             TextView nameView = label(badge, name, 12, INK);
             nameView.setSingleLine(true);
@@ -736,6 +831,7 @@ public final class MainActivity extends Activity {
 
     @Override public void onDestroy() {
         session++;
+        photoCallback = null;
         handler.removeCallbacks(pulse);
         if (room != null) room.close();
         network.shutdownNow();
