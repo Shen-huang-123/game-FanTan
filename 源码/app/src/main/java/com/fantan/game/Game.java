@@ -15,7 +15,7 @@ final class Game {
     final int[] low = new int[4], high = new int[4];
     Phase phase = Phase.OVER;
     int player, discarded = -1, original, pair, passes;
-    boolean attached;
+    int lastAttached = -1;
     String result = "";
     long revision;
 
@@ -47,7 +47,7 @@ final class Game {
 
     private void draw() {
         hands.get(player).add(take());
-        attached = false;
+        lastAttached = -1;
         phase = deck.isEmpty() ? Phase.OVER : Phase.PLAY;
         if (phase == Phase.OVER) result = "牌黄了 · 累计点数不变";
     }
@@ -55,7 +55,11 @@ final class Game {
     boolean canPlace(int card) {
         if (card < 0 || card >= 52) return false;
         int suit = card / 13, r = rank(card);
-        if (r == 7) return !attached && low[suit] == 0;
+        if (lastAttached >= 0) {
+            int step = rank(lastAttached) > 7 ? 1 : -1;
+            return suit == lastAttached / 13 && card == lastAttached + step;
+        }
+        if (r == 7) return low[suit] == 0;
         return low[suit] != 0 && (r == low[suit] - 1 || r == high[suit] + 1);
     }
 
@@ -93,7 +97,6 @@ final class Game {
             case "place":
                 if (phase != Phase.PLAY || !hand.contains(card) || !canPlace(card)) return false;
                 int suit = card / 13, r = rank(card);
-                if (r != 7 && hand.size() < 2) return false;
                 hand.remove(Integer.valueOf(card));
                 if (r == 7) {
                     low[suit] = high[suit] = 7;
@@ -101,16 +104,20 @@ final class Game {
                 } else {
                     low[suit] = Math.min(low[suit], r);
                     high[suit] = Math.max(high[suit], r);
-                    attached = true;
+                    lastAttached = card;
                 }
                 break;
             case "discard":
-                if (phase != Phase.PLAY || !hand.remove(Integer.valueOf(card))) return false;
+                if (phase != Phase.PLAY || lastAttached >= 0 || !hand.remove(Integer.valueOf(card))) return false;
                 discarded = card;
                 original = player;
                 player = next(player);
                 phase = Phase.PAIR;
                 passes = 0;
+                break;
+            case "finish":
+                if (phase != Phase.PLAY || lastAttached < 0) return false;
+                readyAfter(seat);
                 break;
             case "pass":
                 if (phase == Phase.PAIR) {
@@ -204,6 +211,7 @@ final class Game {
                 int bestScore = Integer.MAX_VALUE;
                 for (int card : new ArrayList<>(hand)) {
                     if (action(player, "place", card)) return;
+                    if (lastAttached >= 0) continue;
                     List<Integer> remainder = new ArrayList<>(hand);
                     remainder.remove(Integer.valueOf(card));
                     int candidate = score(remainder);
@@ -212,7 +220,8 @@ final class Game {
                         bestScore = candidate;
                     }
                 }
-                if (best != null) action(player, "discard", best);
+                if (lastAttached >= 0) action(player, "finish", -1);
+                else if (best != null) action(player, "discard", best);
                 break;
             case PAIR: action(player, "pair", -1); break;
             case FOURTH: action(player, "fourth", -1); break;
@@ -223,6 +232,7 @@ final class Game {
     JSONObject view(int seat) throws JSONException {
         JSONObject state = new JSONObject();
         JSONArray players = new JSONArray(), hand = new JSONArray(), board = new JSONArray();
+        JSONArray placeable = new JSONArray();
         for (int i = 0; i < hands.size(); i++) {
             JSONObject item = new JSONObject().put("count", hands.get(i).size()).put("total", totals[i]);
             if (phase == Phase.OVER || i == seat) item.put("score", score(hands.get(i)));
@@ -230,7 +240,10 @@ final class Game {
         }
         List<Integer> sorted = new ArrayList<>(hands.get(seat));
         Collections.sort(sorted);
-        for (int card : sorted) hand.put(card);
+        for (int card : sorted) {
+            hand.put(card);
+            if (seat == player && phase == Phase.PLAY && canPlace(card)) placeable.put(card);
+        }
         for (int s = 0; s < 4; s++) {
             JSONArray row = new JSONArray();
             for (int r = low[s]; r != 0 && r <= high[s]; r++) row.put(s * 13 + r - 1);
@@ -239,6 +252,6 @@ final class Game {
         return state.put("players", players).put("hand", hand).put("board", board)
                 .put("remaining", deck.size()).put("turn", player).put("phase", phase.name())
                 .put("discard", discarded).put("result", result).put("revision", revision)
-                .put("attached", attached);
+                .put("attached", lastAttached >= 0).put("placeable", placeable);
     }
 }

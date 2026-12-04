@@ -318,8 +318,9 @@ public final class MainActivity extends Activity {
                 label(line, selected < 0 ? "选一张手牌" : cardName(selected) + "  ", 16, INK);
                 if (selected >= 0) {
                     if (canPlace()) button(line, "贴牌", () -> move("place"));
-                    button(line, "弃牌", () -> move("discard"));
+                    if (!state.optBoolean("attached")) button(line, "弃牌", () -> move("discard"));
                 }
+                if (state.optBoolean("attached")) button(line, "结束回合", () -> move("finish"));
                 break;
             case "PAIR":
             case "FOURTH":
@@ -332,11 +333,11 @@ public final class MainActivity extends Activity {
     }
 
     private boolean canPlace() {
-        if (selected >= 52) return false;
-        JSONArray lane = state.optJSONArray("board").optJSONArray(selected / 13);
-        if (lane.length() == 0) return Game.rank(selected) == 7 && !state.optBoolean("attached");
-        return state.optJSONArray("hand").length() >= 2
-                && (selected == lane.optInt(0) - 1 || selected == lane.optInt(lane.length() - 1) + 1);
+        JSONArray placeable = state.optJSONArray("placeable");
+        for (int i = 0; i < placeable.length(); i++) {
+            if (placeable.optInt(i) == selected) return true;
+        }
+        return false;
     }
 
     private String cardName(int card) {
