@@ -7,6 +7,7 @@ import android.content.Intent;
 import android.content.SharedPreferences;
 import android.content.res.ColorStateList;
 import android.graphics.Bitmap;
+import android.graphics.BitmapFactory;
 import android.graphics.BitmapRegionDecoder;
 import android.graphics.Matrix;
 import android.graphics.Rect;
@@ -50,12 +51,15 @@ public final class MainActivity extends Activity {
     private static final int GOLD = 0xffdec087, GOLD_DIM = 0xff776541;
     private static final int RED = 0xff952b30, GREEN = 0xff214739;
     private static final String[] SUITS = {"♠", "♥", "♣", "♦"};
+    private static final int[] PORTRAIT_RESOURCES = {
+            R.drawable.avatar_1, R.drawable.avatar_2, R.drawable.avatar_3, R.drawable.avatar_4
+    };
     private final Handler handler = new Handler(Looper.getMainLooper());
     private final ExecutorService network = Executors.newSingleThreadExecutor();
     private LinearLayout content;
     private HorizontalScrollView boardScroll, handScroll, seatsScroll;
     private Bitmap menuIllustration;
-    private final Bitmap[] portraits = new Bitmap[3];
+    private final Bitmap[] portraits = new Bitmap[PORTRAIT_RESOURCES.length];
     private final LruCache<String, Bitmap> avatarCache = new LruCache<>(12);
     private Room room;
     private JSONObject state;
@@ -110,18 +114,17 @@ public final class MainActivity extends Activity {
     }
 
     private void loadArtwork() {
-        try (InputStream menu = getResources().openRawResource(R.drawable.menu_reference);
-             InputStream table = getResources().openRawResource(R.drawable.table_reference)) {
+        try (InputStream menu = getResources().openRawResource(R.drawable.menu_reference)) {
             BitmapRegionDecoder menuArt = BitmapRegionDecoder.newInstance(menu, false);
             menuIllustration = region(menuArt, 0f, 0f, 1f, .525f);
             menuArt.recycle();
-            BitmapRegionDecoder tableArt = BitmapRegionDecoder.newInstance(table, false);
-            portraits[0] = region(tableArt, .119f, .102f, .282f, .175f);
-            portraits[1] = region(tableArt, .417f, .102f, .582f, .175f);
-            portraits[2] = region(tableArt, .718f, .102f, .881f, .175f);
-            tableArt.recycle();
         } catch (IOException ignored) {
             // Native labels remain available if an illustration cannot load.
+        }
+        BitmapFactory.Options options = new BitmapFactory.Options();
+        options.inSampleSize = 4;
+        for (int i = 0; i < portraits.length; i++) {
+            portraits[i] = BitmapFactory.decodeResource(getResources(), PORTRAIT_RESOURCES[i], options);
         }
     }
 
@@ -295,8 +298,8 @@ public final class MainActivity extends Activity {
                 return;
             }
         }
-        if (choice > 0 && choice < Room.AVATARS) image.setImageBitmap(portraits[choice - 1]);
-        else image.setImageResource(R.mipmap.ic_launcher);
+        int preset = choice >= 0 && choice < portraits.length ? choice : 0;
+        image.setImageBitmap(portraits[preset]);
     }
 
     private void editProfile() {
