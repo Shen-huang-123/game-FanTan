@@ -1,5 +1,31 @@
 # 贴7
 
+## AI 协作
+
+<!-- project-stats:start -->
+**AI 协作累计用量（本机可核对）** · **4,425,564 Token**
+
+**实际操作天数** · **1 天**（2026-12-04）
+
+用量记录更新至 2026-12-04 20:38:59（北京时间）
+<!-- project-stats:end -->
+
+用量来自本机 Codex 记录，包含缓存输入。实际操作天数按北京时间对项目会话轮次与 Git 提交日期去重。提交钩子会刷新统计，推送后 GitHub README 随之更新。
+
+[项目交接](项目交接_请新AI先读.md) · [协作约定](AGENTS.md)
+
+<details>
+<summary>在新克隆中启用统计刷新</summary>
+
+检查现有 Git 钩子配置后，在仓库根目录运行：
+
+```powershell
+git config --local core.hooksPath .githooks
+pwsh -NoProfile -File .githooks/update-readme-stats.ps1
+```
+
+</details>
+
 《贴7》是一款 **2～6 人**玩的安卓扑克牌游戏。你可以把手牌贴到桌上的同花色牌列，也可以在摸牌前叫停。敢叫停，就得有把握自己的手牌分比所有人都低。
 
 **当前版本 v0.1.0 · Android 6.0 及以上**
@@ -67,29 +93,3 @@
 | [发布](发布/) | 版本记录和验证范围 |
 
 开发时用 Android Studio 打开 源码/，或在该目录下用 JDK 21 和 Android SDK 36 执行 `gradlew.bat assembleDebug`。产物位于 `源码/app/build/outputs/apk/debug/`。
-
-## AI 协作
-
-<!-- project-stats:start -->
-**AI 协作累计用量（本机可核对）** · **3,879,030 Token**
-
-**实际操作天数** · **1 天**（2026-12-04）
-
-用量记录更新至 2026-12-04 20:36:53（北京时间）
-<!-- project-stats:end -->
-
-用量来自本机 Codex 记录，包含缓存输入。实际操作天数按北京时间对项目会话轮次与 Git 提交日期去重。提交钩子会刷新统计，推送后 GitHub README 随之更新。
-
-[项目交接](项目交接_请新AI先读.md) · [协作约定](AGENTS.md)
-
-<details>
-<summary>在新克隆中启用统计刷新</summary>
-
-检查现有 Git 钩子配置后，在仓库根目录运行：
-
-```powershell
-git config --local core.hooksPath .githooks
-pwsh -NoProfile -File .githooks/update-readme-stats.ps1
-```
-
-</details>
