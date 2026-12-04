@@ -276,9 +276,10 @@ public final class MainActivity extends Activity {
         }
         setContentView(backdrop);
         if (menuIllustration != null) {
-            View titleArt = new View(this);
+            FrameLayout titleArt = new FrameLayout(this);
             titleArt.setContentDescription("贴7");
             titleArt.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_YES);
+            titleArt.addView(new LobbyMotion(this), new FrameLayout.LayoutParams(-1, -1));
             layout.addView(titleArt, landscape
                     ? new LinearLayout.LayoutParams(0, -1, 1)
                     : new LinearLayout.LayoutParams(-1, 0, 1));
@@ -317,6 +318,7 @@ public final class MainActivity extends Activity {
             choice.setSelected(i == count);
             choice.setContentDescription(i + " 人" + (i == count ? "，已选" : ""));
             choice.setBackground(menuRipple(LobbyArt.seat(density, i == count)));
+            LobbyMotion.addPressFeedback(choice);
             choice.setTypeface(Typeface.create("serif", Typeface.BOLD));
             choice.setTextSize(19);
             LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(0, dp(48), 1);
@@ -370,6 +372,7 @@ public final class MainActivity extends Activity {
         control.setCompoundDrawablePadding(dp(9));
         control.setCompoundDrawablesRelative(lobbyIcon(symbol, primary ? 23 : 20), null, null, null);
         control.setBackground(menuRipple(LobbyArt.button(getResources().getDisplayMetrics().density, primary)));
+        LobbyMotion.addPressFeedback(control);
     }
 
     private ImageView avatarView(int choice, String thumbnail, String description) {
