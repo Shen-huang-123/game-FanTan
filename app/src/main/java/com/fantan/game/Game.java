@@ -1,0 +1,243 @@
+package com.fantan.game;
+
+import java.util.ArrayList;
+import java.util.Collections;
+import java.util.List;
+import org.json.JSONArray;
+import org.json.JSONException;
+import org.json.JSONObject;
+
+final class Game {
+    enum Phase { READY, PLAY, PAIR, FOURTH, OVER }
+    final int[] totals;
+    final List<List<Integer>> hands = new ArrayList<>();
+    final List<Integer> deck = new ArrayList<>();
+    final int[] low = new int[4], high = new int[4];
+    Phase phase = Phase.OVER;
+    int player, discarded = -1, original, pair, passes;
+    boolean opened, attached;
+    String result = "";
+    long revision;
+
+    Game(int[] totals) {
+        this.totals = totals;
+        for (int ignored : totals) hands.add(new ArrayList<>());
+        for (int card = 0; card < 54; card++) deck.add(card);
+        Collections.shuffle(deck);
+        for (int i = 0; i < 6; i++) for (List<Integer> hand : hands) hand.add(take());
+        phase = Phase.READY;
+    }
+
+    static int rank(int card) { return card >= 52 ? 14 + card - 52 : card % 13 + 1; }
+
+    static int score(List<Integer> hand) {
+        int[] counts = new int[16];
+        for (int card : hand) counts[rank(card)]++;
+        int score = 0;
+        for (int r = 1; r <= 13; r++) {
+            if (counts[r] != 4) score += counts[r] * (r == 7 ? 25 : r);
+        }
+        if (counts[14] != counts[15]) score += 30;
+        return score;
+    }
+
+    int next(int seat) { return (seat + 1) % hands.size(); }
+
+    private int take() { return deck.remove(deck.size() - 1); }
+
+    private void draw() {
+        hands.get(player).add(take());
+        opened = attached = false;
+        phase = deck.isEmpty() ? Phase.OVER : Phase.PLAY;
+        if (phase == Phase.OVER) result = "牌黄了 · 累计点数不变";
+    }
+
+    boolean canPlace(int card) {
+        if (card < 0 || card >= 52 || opened) return false;
+        int suit = card / 13, r = rank(card);
+        if (r == 7) return !attached && low[suit] == 0;
+        return low[suit] != 0 && (r == low[suit] - 1 || r == high[suit] + 1);
+    }
+
+    int matches(int seat) {
+        int count = 0;
+        for (int card : hands.get(seat)) if (rank(card) == rank(discarded)) count++;
+        return count;
+    }
+
+    private void readyAfter(int seat) {
+        player = next(seat);
+        phase = Phase.READY;
+    }
+
+    private void fourthAfter(int seat) {
+        player = next(seat);
+        if (player == pair) {
+            player = original;
+            draw();
+        }
+    }
+
+    boolean action(int seat, String action, int card) {
+        if (seat != player || phase == Phase.OVER) return false;
+        List<Integer> hand = hands.get(player);
+        switch (action) {
+            case "draw":
+                if (phase != Phase.READY) return false;
+                draw();
+                break;
+            case "stop":
+                if (phase != Phase.READY) return false;
+                settle();
+                break;
+            case "place":
+                if (phase != Phase.PLAY || hand.size() < 2 || !hand.contains(card) || !canPlace(card)) return false;
+                hand.remove(Integer.valueOf(card));
+                int suit = card / 13, r = rank(card);
+                if (r == 7) {
+                    low[suit] = high[suit] = 7;
+                    opened = true;
+                } else {
+                    low[suit] = Math.min(low[suit], r);
+                    high[suit] = Math.max(high[suit], r);
+                    attached = true;
+                }
+                break;
+            case "discard":
+                if (phase != Phase.PLAY || !hand.remove(Integer.valueOf(card))) return false;
+                discarded = card;
+                original = player;
+                player = next(player);
+                phase = Phase.PAIR;
+                passes = 0;
+                break;
+            case "pass":
+                if (phase == Phase.PAIR) {
+                    if (++passes == hands.size() - 1) readyAfter(original);
+                    else player = next(player);
+                } else if (phase == Phase.FOURTH) {
+                    fourthAfter(player);
+                } else return false;
+                break;
+            case "pair":
+                if (phase != Phase.PAIR || matches(player) < 2) return false;
+                removeMatches(hand, 2);
+                pair = player;
+                phase = Phase.FOURTH;
+                fourthAfter(pair);
+                break;
+            case "fourth":
+                if (phase != Phase.FOURTH || matches(player) == 0) return false;
+                removeMatches(hand, 1);
+                player = pair;
+                draw();
+                break;
+            default: return false;
+        }
+        skipUnavailableClaims();
+        revision++;
+        return true;
+    }
+
+    private void skipUnavailableClaims() {
+        while (phase == Phase.PAIR && matches(player) < 2) {
+            if (++passes == hands.size() - 1) readyAfter(original);
+            else player = next(player);
+        }
+        while (phase == Phase.FOURTH && matches(player) == 0) fourthAfter(player);
+    }
+
+    private void removeMatches(List<Integer> hand, int count) {
+        for (int i = hand.size() - 1; i >= 0 && count > 0; i--) {
+            if (rank(hand.get(i)) == rank(discarded)) {
+                hand.remove(i);
+                count--;
+            }
+        }
+    }
+
+    private void settle() {
+        int[] scores = new int[hands.size()];
+        for (int i = 0; i < scores.length; i++) scores[i] = score(hands.get(i));
+        int loss = 0;
+        int min = Integer.MAX_VALUE, max = Integer.MIN_VALUE;
+        for (int i = 0; i < scores.length; i++) {
+            if (i == player) continue;
+            min = Math.min(min, scores[i]);
+            max = Math.max(max, scores[i]);
+            if (scores[i] <= scores[player]) {
+                totals[i] += 12;
+                loss += 12;
+            }
+        }
+        if (loss != 0) {
+            totals[player] -= loss;
+            result = "玩家 " + (player + 1) + " 叫停失败 · −" + loss + " 点";
+        } else {
+            int gain = 0;
+            for (int i = 0; i < scores.length; i++) {
+                if (i == player) continue;
+                int payment = scores.length == 2 ? 1 : scores[i] == max ? scores.length - 1 : 1;
+                if (scores[i] != min && scores[i] != max) {
+                    for (int j = 0; j < scores.length; j++) {
+                        if (j != player && scores[j] < scores[i]) payment++;
+                    }
+                }
+                totals[i] -= payment;
+                gain += payment;
+            }
+            totals[player] += gain;
+            result = "玩家 " + (player + 1) + " 叫停成功 · +" + gain + " 点";
+        }
+        phase = Phase.OVER;
+    }
+
+    void playComputer() {
+        List<Integer> hand = hands.get(player);
+        switch (phase) {
+            case READY:
+                action(player, score(hand) <= 8 ? "stop" : "draw", -1);
+                break;
+            case PLAY:
+                Integer best = null;
+                int bestScore = Integer.MAX_VALUE;
+                for (int card : new ArrayList<>(hand)) {
+                    if (action(player, "place", card)) return;
+                    List<Integer> remainder = new ArrayList<>(hand);
+                    remainder.remove(Integer.valueOf(card));
+                    int candidate = score(remainder);
+                    if (candidate < bestScore) {
+                        best = card;
+                        bestScore = candidate;
+                    }
+                }
+                if (best != null) action(player, "discard", best);
+                break;
+            case PAIR: action(player, "pair", -1); break;
+            case FOURTH: action(player, "fourth", -1); break;
+            default: break;
+        }
+    }
+
+    JSONObject view(int seat) throws JSONException {
+        JSONObject state = new JSONObject();
+        JSONArray players = new JSONArray(), hand = new JSONArray(), board = new JSONArray();
+        for (int i = 0; i < hands.size(); i++) {
+            JSONObject item = new JSONObject().put("count", hands.get(i).size()).put("total", totals[i]);
+            if (phase == Phase.OVER || i == seat) item.put("score", score(hands.get(i)));
+            players.put(item);
+        }
+        List<Integer> sorted = new ArrayList<>(hands.get(seat));
+        Collections.sort(sorted);
+        for (int card : sorted) hand.put(card);
+        for (int s = 0; s < 4; s++) {
+            JSONArray row = new JSONArray();
+            for (int r = low[s]; r != 0 && r <= high[s]; r++) row.put(s * 13 + r - 1);
+            board.put(row);
+        }
+        return state.put("players", players).put("hand", hand).put("board", board)
+                .put("remaining", deck.size()).put("turn", player).put("phase", phase.name())
+                .put("discard", discarded).put("result", result).put("revision", revision)
+                .put("opened", opened).put("attached", attached);
+    }
+}
