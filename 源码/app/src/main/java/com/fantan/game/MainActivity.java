@@ -8,9 +8,6 @@ import android.content.SharedPreferences;
 import android.content.res.ColorStateList;
 import android.graphics.Bitmap;
 import android.graphics.BitmapFactory;
-import android.graphics.BitmapRegionDecoder;
-import android.graphics.Matrix;
-import android.graphics.Rect;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
@@ -37,7 +34,6 @@ import android.widget.TextView;
 import android.widget.Toast;
 import android.webkit.ValueCallback;
 import java.io.IOException;
-import java.io.InputStream;
 import java.util.UUID;
 import java.util.concurrent.ThreadLocalRandom;
 import java.util.concurrent.ExecutorService;
@@ -115,24 +111,12 @@ public final class MainActivity extends Activity {
     }
 
     private void loadArtwork() {
-        try (InputStream menu = getResources().openRawResource(R.drawable.menu_reference)) {
-            BitmapRegionDecoder menuArt = BitmapRegionDecoder.newInstance(menu, false);
-            menuIllustration = region(menuArt, 0f, 0f, 1f, .525f);
-            menuArt.recycle();
-        } catch (IOException ignored) {
-            // Native labels remain available if an illustration cannot load.
-        }
+        menuIllustration = BitmapFactory.decodeResource(getResources(), R.drawable.lobby_backdrop);
         BitmapFactory.Options options = new BitmapFactory.Options();
         options.inSampleSize = 4;
         for (int i = 0; i < portraits.length; i++) {
             portraits[i] = BitmapFactory.decodeResource(getResources(), PORTRAIT_RESOURCES[i], options);
         }
-    }
-
-    private Bitmap region(BitmapRegionDecoder image, float left, float top, float right, float bottom) {
-        int width = image.getWidth(), height = image.getHeight();
-        return image.decodeRegion(new Rect(Math.round(left * width), Math.round(top * height),
-                Math.round(right * width), Math.round(bottom * height)), null);
     }
 
     private void page(boolean menu) {
@@ -225,35 +209,28 @@ public final class MainActivity extends Activity {
         float density = getResources().getDisplayMetrics().density;
         page(true);
         if (menuIllustration != null) {
-            ImageView illustration = new ImageView(this);
-            illustration.setImageBitmap(menuIllustration);
-            illustration.setForeground(LobbyArt.hero(density));
-            illustration.setScaleType(ImageView.ScaleType.MATRIX);
-            illustration.addOnLayoutChangeListener((view, left, top, right, bottom, a, b, c, d) -> {
-                float scale = Math.max((float) illustration.getWidth() / menuIllustration.getWidth(),
-                        (float) illustration.getHeight() / menuIllustration.getHeight());
-                Matrix crop = new Matrix();
-                crop.setScale(scale, scale);
-                crop.postTranslate((illustration.getWidth() - menuIllustration.getWidth() * scale) / 2f, 0);
-                illustration.setImageMatrix(crop);
-            });
-            illustration.setContentDescription("贴7");
+            int screenWidth = getResources().getDisplayMetrics().widthPixels;
             int screenHeight = getResources().getDisplayMetrics().heightPixels;
-            int heroHeight = Math.max(dp(220), Math.min(dp(480), Math.min(screenHeight / 2, screenHeight - dp(350))));
-            content.addView(illustration, new LinearLayout.LayoutParams(-1, heroHeight));
+            int heroHeight = LobbyArt.illustrationHeight(menuIllustration, screenWidth);
+            if (screenWidth > screenHeight) heroHeight = Math.min(heroHeight, screenHeight * 2 / 3);
+            View titleArt = new View(this);
+            titleArt.setContentDescription("贴7");
+            titleArt.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_YES);
+            content.addView(titleArt, new LinearLayout.LayoutParams(-1, heroHeight));
+            content.setBackground(LobbyArt.backdrop(density, menuIllustration, heroHeight / density));
         } else heading("贴7");
 
         LinearLayout menu = new LinearLayout(this);
         menu.setOrientation(LinearLayout.VERTICAL);
-        menu.setPadding(dp(13), dp(9), dp(13), dp(12));
-        menu.setBackground(LobbyArt.menuPanel(density));
+        menu.setPadding(dp(13), dp(3), dp(13), dp(12));
         LinearLayout.LayoutParams menuParams = new LinearLayout.LayoutParams(-1, -2);
-        menuParams.setMargins(dp(11), 0, dp(11), dp(13));
+        menuParams.setMargins(dp(11), 0, dp(11), dp(25));
         content.addView(menu, menuParams);
         TextView seatsTitle = label(menu, "桌人数", 19, GOLD);
         seatsTitle.setGravity(Gravity.CENTER);
         seatsTitle.setTypeface(Typeface.DEFAULT, Typeface.BOLD);
         seatsTitle.setBackground(LobbyArt.heading(density));
+        seatsTitle.setLayoutParams(new LinearLayout.LayoutParams(-1, dp(37)));
         LinearLayout choices = row(menu);
         for (int i = 2; i <= 6; i++) {
             final int seats = i;
