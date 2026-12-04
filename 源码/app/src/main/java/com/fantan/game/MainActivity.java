@@ -1,20 +1,32 @@
 package com.fantan.game;
 
 import android.app.Activity;
+import android.app.AlertDialog;
+import android.content.res.ColorStateList;
+import android.graphics.Bitmap;
+import android.graphics.BitmapRegionDecoder;
+import android.graphics.Matrix;
+import android.graphics.Rect;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
 import android.graphics.Color;
 import android.graphics.Typeface;
 import android.graphics.drawable.GradientDrawable;
+import android.graphics.drawable.RippleDrawable;
+import android.text.InputType;
+import android.view.Gravity;
 import android.view.View;
 import android.widget.Button;
 import android.widget.EditText;
 import android.widget.HorizontalScrollView;
+import android.widget.ImageView;
 import android.widget.LinearLayout;
 import android.widget.ScrollView;
 import android.widget.TextView;
 import android.widget.Toast;
+import java.io.IOException;
+import java.io.InputStream;
 import java.util.UUID;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
@@ -23,21 +35,27 @@ import org.json.JSONException;
 import org.json.JSONObject;
 
 public final class MainActivity extends Activity {
-    private static final int INK = 0xffe5edde, MUTED = 0xffa9baac, TABLE = 0xff102c25;
+    private static final int INK = 0xffffedcf, MUTED = 0xffc9bd9f, TABLE = 0xff101e18;
+    private static final int GOLD = 0xffdec087, GOLD_DIM = 0xff776541;
+    private static final int RED = 0xff952b30, GREEN = 0xff214739;
     private static final String[] SUITS = {"♠", "♥", "♣", "♦"};
     private final Handler handler = new Handler(Looper.getMainLooper());
     private final ExecutorService network = Executors.newSingleThreadExecutor();
     private LinearLayout content;
+    private HorizontalScrollView boardScroll, handScroll, seatsScroll;
+    private Bitmap menuIllustration;
+    private final Bitmap[] portraits = new Bitmap[3];
     private Room room;
     private JSONObject state;
     private String host, token, rendered = "";
-    private int count = 4, selected = -1, session;
-    private boolean busy, disconnected;
+    private int count = 4, selected = -1, session, latestPlaced = -1;
+    private boolean busy, disconnected, focusPlaced;
 
     @Override public void onCreate(Bundle saved) {
         super.onCreate(saved);
         getWindow().setStatusBarColor(TABLE);
         getWindow().setNavigationBarColor(TABLE);
+        loadArtwork();
         showMenu();
         handler.postDelayed(pulse, 450);
     }
@@ -56,20 +74,42 @@ public final class MainActivity extends Activity {
 
     private int dp(int value) { return Math.round(value * getResources().getDisplayMetrics().density); }
 
-    private GradientDrawable shape(int color, int radius) {
-        GradientDrawable background = new GradientDrawable();
-        background.setColor(color);
+    private GradientDrawable panel(int top, int bottom, int border, int radius) {
+        GradientDrawable background = new GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM, new int[]{top, bottom});
         background.setCornerRadius(dp(radius));
+        if (border != Color.TRANSPARENT) background.setStroke(dp(1), border);
         return background;
     }
 
-    private void page() {
+    private void loadArtwork() {
+        try (InputStream menu = getResources().openRawResource(R.drawable.menu_reference);
+             InputStream table = getResources().openRawResource(R.drawable.table_reference)) {
+            BitmapRegionDecoder menuArt = BitmapRegionDecoder.newInstance(menu, false);
+            menuIllustration = region(menuArt, 0f, 0f, 1f, .525f);
+            menuArt.recycle();
+            BitmapRegionDecoder tableArt = BitmapRegionDecoder.newInstance(table, false);
+            portraits[0] = region(tableArt, .119f, .102f, .282f, .175f);
+            portraits[1] = region(tableArt, .417f, .102f, .582f, .175f);
+            portraits[2] = region(tableArt, .718f, .102f, .881f, .175f);
+            tableArt.recycle();
+        } catch (IOException ignored) {
+            // Native labels remain available if an illustration cannot load.
+        }
+    }
+
+    private Bitmap region(BitmapRegionDecoder image, float left, float top, float right, float bottom) {
+        int width = image.getWidth(), height = image.getHeight();
+        return image.decodeRegion(new Rect(Math.round(left * width), Math.round(top * height),
+                Math.round(right * width), Math.round(bottom * height)), null);
+    }
+
+    private void page(boolean menu) {
         ScrollView scroll = new ScrollView(this);
         scroll.setFillViewport(true);
-        scroll.setBackgroundColor(TABLE);
+        scroll.setBackground(panel(0xff28191d, TABLE, Color.TRANSPARENT, 0));
         content = new LinearLayout(this);
         content.setOrientation(LinearLayout.VERTICAL);
-        content.setPadding(dp(20), dp(14), dp(20), dp(22));
+        if (!menu) content.setPadding(dp(14), dp(12), dp(14), dp(14));
         scroll.addView(content);
         setContentView(scroll);
     }
@@ -94,22 +134,31 @@ public final class MainActivity extends Activity {
         return line;
     }
 
-    private void button(LinearLayout parent, String caption, Runnable click) {
+    private Button button(LinearLayout parent, String caption, boolean primary, Runnable click) {
         Button button = new Button(this);
         button.setAllCaps(false);
         button.setText(caption);
-        button.setTextSize(14);
+        button.setTextSize(15);
+        button.setTextColor(INK);
+        button.setTypeface(Typeface.DEFAULT, Typeface.BOLD);
+        button.setMinWidth(0);
+        button.setMinimumWidth(0);
+        button.setPadding(dp(12), 0, dp(12), 0);
+        button.setBackgroundTintList(null);
+        button.setBackground(new RippleDrawable(ColorStateList.valueOf(0x40fff0c8),
+                panel(primary ? RED : GREEN, primary ? 0xff531820 : TABLE, primary ? GOLD : GOLD_DIM, 12), null));
         button.setOnClickListener(view -> click.run());
-        parent.addView(button);
+        LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(-2, dp(48));
+        params.setMargins(0, dp(4), dp(6), dp(4));
+        parent.addView(button, params);
+        return button;
     }
 
-    private LinearLayout rail() {
+    private HorizontalScrollView scroller(LinearLayout parent) {
         HorizontalScrollView scroll = new HorizontalScrollView(this);
-        scroll.setHorizontalScrollBarEnabled(false);
-        content.addView(scroll);
-        LinearLayout line = new LinearLayout(this);
-        scroll.addView(line);
-        return line;
+        scroll.setHorizontalScrollBarEnabled(true);
+        parent.addView(scroll, new LinearLayout.LayoutParams(-1, -2));
+        return scroll;
     }
 
     private void leave() {
@@ -119,47 +168,95 @@ public final class MainActivity extends Activity {
         host = token = null;
         state = null;
         selected = -1;
+        latestPlaced = -1;
+        focusPlaced = false;
         busy = disconnected = false;
         rendered = "";
+        boardScroll = handScroll = seatsScroll = null;
         showMenu();
     }
 
     private void showMenu() {
-        page();
-        heading("贴7");
-        label(content, "选桌人数", 16, MUTED);
-        LinearLayout choices = row(content);
+        page(true);
+        if (menuIllustration != null) {
+            ImageView illustration = new ImageView(this);
+            illustration.setImageBitmap(menuIllustration);
+            illustration.setScaleType(ImageView.ScaleType.MATRIX);
+            illustration.addOnLayoutChangeListener((view, left, top, right, bottom, a, b, c, d) -> {
+                float scale = Math.max((float) illustration.getWidth() / menuIllustration.getWidth(),
+                        (float) illustration.getHeight() / menuIllustration.getHeight());
+                Matrix crop = new Matrix();
+                crop.setScale(scale, scale);
+                crop.postTranslate((illustration.getWidth() - menuIllustration.getWidth() * scale) / 2f, 0);
+                illustration.setImageMatrix(crop);
+            });
+            illustration.setContentDescription("贴7");
+            int heroHeight = Math.max(dp(245), Math.min(dp(480), getResources().getDisplayMetrics().heightPixels / 2));
+            content.addView(illustration, new LinearLayout.LayoutParams(-1, heroHeight));
+        } else heading("贴7");
+
+        LinearLayout menu = new LinearLayout(this);
+        menu.setOrientation(LinearLayout.VERTICAL);
+        menu.setPadding(dp(16), dp(10), dp(16), dp(12));
+        menu.setBackground(panel(0xff234334, TABLE, GOLD_DIM, 18));
+        LinearLayout.LayoutParams menuParams = new LinearLayout.LayoutParams(-1, -2);
+        menuParams.setMargins(dp(12), dp(5), dp(12), dp(14));
+        content.addView(menu, menuParams);
+        TextView seatsTitle = label(menu, "桌人数", 19, GOLD);
+        seatsTitle.setGravity(Gravity.CENTER);
+        seatsTitle.setTypeface(Typeface.DEFAULT, Typeface.BOLD);
+        LinearLayout choices = row(menu);
         for (int i = 2; i <= 6; i++) {
             final int seats = i;
-            button(choices, i == count ? "● " + i : String.valueOf(i), () -> {
+            Button choice = button(choices, String.valueOf(i), i == count, () -> {
                 count = seats;
                 showMenu();
             });
-            View child = choices.getChildAt(choices.getChildCount() - 1);
-            child.setLayoutParams(new LinearLayout.LayoutParams(0, dp(48), 1));
-            child.setPadding(0, 0, 0, 0);
-            child.setMinimumWidth(0);
+            choice.setSelected(i == count);
+            choice.setContentDescription(i + " 人" + (i == count ? "，已选" : ""));
+            LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(0, dp(48), 1);
+            params.setMargins(dp(3), dp(4), dp(3), dp(8));
+            choice.setLayoutParams(params);
+            choice.setPadding(0, 0, 0, 0);
         }
-        button(content, "单机开局", () -> create(false));
-        button(content, "创建局域网房间", () -> create(true));
-        label(content, "加入局域网房间", 18, INK);
+        menuButton(menu, "单机开局", true, () -> create(false));
+        menuButton(menu, "创建局域网房间", false, () -> create(true));
+        menuButton(menu, "加入局域网房间", false, this::showJoin);
+    }
+
+    private void menuButton(LinearLayout parent, String title, boolean primary, Runnable click) {
+        Button control = button(parent, title, primary, click);
+        LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(-1, dp(50));
+        params.setMargins(0, dp(4), 0, dp(4));
+        control.setLayoutParams(params);
+        control.setTextSize(17);
+    }
+
+    private void showJoin() {
+        if (busy) return;
         EditText input = new EditText(this);
         input.setSingleLine(true);
+        input.setInputType(InputType.TYPE_CLASS_PHONE);
         input.setHint("房主的 IPv4 地址");
         input.setHintTextColor(MUTED);
         input.setTextColor(INK);
-        content.addView(input);
-        button(content, "加入房间", () -> {
-            if (busy) return;
+        LinearLayout form = new LinearLayout(this);
+        form.setPadding(dp(20), dp(8), dp(20), 0);
+        form.addView(input, new LinearLayout.LayoutParams(-1, -2));
+        AlertDialog dialog = new AlertDialog.Builder(this).setTitle("加入局域网房间").setView(form)
+                .setNegativeButton("取消", null).setPositiveButton("加入房间", null).create();
+        dialog.setOnShowListener(event -> dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(view -> {
             String address = input.getText().toString().trim();
             if (!validAddress(address)) {
-                toast("请输入房主的 IPv4 地址");
+                input.setError("请输入房主的 IPv4 地址");
                 return;
             }
             host = address;
             token = UUID.randomUUID().toString();
+            dialog.dismiss();
             remote(true, "");
-        });
+        }));
+        dialog.show();
     }
 
     private boolean validAddress(String address) {
@@ -233,6 +330,20 @@ public final class MainActivity extends Activity {
     }
 
     private void accept(JSONObject update) {
+        if (state == null || state.optInt("round") != update.optInt("round")) {
+            latestPlaced = -1;
+            focusPlaced = false;
+            boardScroll = handScroll = seatsScroll = null;
+        } else if (update.has("board") && state.has("board")) {
+            JSONArray previous = state.optJSONArray("board"), next = update.optJSONArray("board");
+            for (int suit = 0; suit < 4; suit++) {
+                JSONArray before = previous.optJSONArray(suit), after = next.optJSONArray(suit);
+                if (after.length() <= before.length()) continue;
+                latestPlaced = before.length() == 0 || before.optInt(0) != after.optInt(0)
+                        ? after.optInt(0) : after.optInt(after.length() - 1);
+                focusPlaced = true;
+            }
+        }
         if (state != null && (state.optInt("round") != update.optInt("round")
                 || state.optInt("turn") != update.optInt("turn")
                 || !state.optString("phase").equals(update.optString("phase"))
@@ -252,10 +363,16 @@ public final class MainActivity extends Activity {
 
     private void refresh() {
         if (state == null) return;
-        page();
+        int boardX = boardScroll == null ? -1 : boardScroll.getScrollX();
+        int handX = handScroll == null ? 0 : handScroll.getScrollX();
+        int seatsX = seatsScroll == null ? 0 : seatsScroll.getScrollX();
+        page(false);
         LinearLayout title = row(content);
-        label(title, "贴7  ", 24, INK);
-        button(title, "退出", this::leave);
+        title.setGravity(Gravity.CENTER_VERTICAL);
+        TextView tableTitle = label(title, "贴7", 25, GOLD);
+        tableTitle.setTypeface(Typeface.DEFAULT, Typeface.BOLD);
+        tableTitle.setLayoutParams(new LinearLayout.LayoutParams(0, -2, 1));
+        button(title, "退出", false, this::leave);
         if (disconnected) label(content, "连接中断 · 正在重连", 16, 0xffffbd80);
         if (state.optBoolean("lobby")) {
             heading("局域网房间");
@@ -263,79 +380,173 @@ public final class MainActivity extends Activity {
             if (room != null) {
                 label(content, "房主 IP  " + Room.addresses(), 16, MUTED);
                 label(content, "请让好友连接同一 Wi-Fi，再输入这个地址。空位由电脑补齐。", 15, MUTED);
-                button(content, "开始游戏", () -> { room.start(); local(""); });
+                menuButton(content, "开始游戏", true, () -> { room.start(); local(""); });
             } else label(content, "等待房主开局", 16, MUTED);
             return;
         }
 
         int seat = state.optInt("seat"), turn = state.optInt("turn");
         String phase = state.optString("phase");
-        label(content, "第 " + state.optInt("round") + " 局   ·   牌堆 " + state.optInt("remaining"), 16, MUTED);
+        LinearLayout counters = row(content);
+        counters.setGravity(Gravity.CENTER_VERTICAL);
+        stat(counters, "第 " + state.optInt("round") + " 局");
+        stat(counters, "牌堆 " + state.optInt("remaining"));
+        renderSeats(seat, turn, phase);
+        renderBoard();
+
+        int discard = state.optInt("discard", -1);
+        if (discard >= 0) label(content, "最近弃牌  " + cardName(discard), 14, MUTED);
+
+        label(content, "你的手牌", 15, GOLD);
+        JSONArray hand = state.optJSONArray("hand");
+        JSONArray legal = state.optJSONArray("placeable");
+        handScroll = scroller(content);
+        LinearLayout handRow = new LinearLayout(this);
+        handRow.setPadding(dp(1), dp(4), dp(1), dp(4));
+        handScroll.addView(handRow);
+        boolean selectable = phase.equals("PLAY") && seat == turn && !disconnected;
+        for (int i = 0; i < hand.length(); i++) {
+            int card = hand.optInt(i);
+            card(handRow, card, true, selectable, selectable && containsCard(legal, card));
+        }
+
+        if (phase.equals("OVER")) {
+            label(content, state.optString("result"), 20, INK);
+            if (room != null) menuButton(content, "下一局", true, () -> { room.start(); local(""); });
+            else label(content, "等待房主开始下一局", 15, MUTED);
+        } else if (seat == turn && !disconnected) {
+            actions(phase);
+        } else label(content, "等待玩家 " + (turn + 1), 16, MUTED);
+
+        if (boardX < 0) {
+            HorizontalScrollView scroll = boardScroll;
+            scroll.post(() -> scroll.scrollTo((13 * dp(29) - scroll.getWidth()) / 2, 0));
+        } else restoreScroll(boardScroll, boardX);
+        if (focusPlaced) {
+            HorizontalScrollView scroll = boardScroll;
+            int cardStart = (latestPlaced % 13) * dp(29);
+            scroll.post(() -> {
+                int x = scroll.getScrollX();
+                if (cardStart < x) scroll.scrollTo(cardStart, 0);
+                else if (cardStart + dp(29) > x + scroll.getWidth()) {
+                    scroll.scrollTo(cardStart + dp(29) - scroll.getWidth(), 0);
+                }
+            });
+            focusPlaced = false;
+        }
+        restoreScroll(handScroll, handX);
+        restoreScroll(seatsScroll, seatsX);
+    }
+
+    private void restoreScroll(HorizontalScrollView view, int x) {
+        if (x != 0) view.post(() -> view.scrollTo(x, 0));
+    }
+
+    private void stat(LinearLayout row, String value) {
+        TextView chip = label(row, value, 15, GOLD);
+        chip.setPadding(dp(12), dp(6), dp(12), dp(6));
+        chip.setBackground(panel(0xff572931, 0xff351e24, GOLD_DIM, 9));
+        LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(-2, -2);
+        params.setMargins(0, 0, dp(6), dp(8));
+        chip.setLayoutParams(params);
+    }
+
+    private void renderSeats(int seat, int turn, String phase) {
         JSONArray players = state.optJSONArray("players");
-        LinearLayout seats = rail();
+        seatsScroll = scroller(content);
+        LinearLayout seats = new LinearLayout(this);
+        seatsScroll.addView(seats);
+        int visibleSeats = Math.min(4, players.length());
+        int seatWidth = Math.min(dp(100),
+                (getResources().getDisplayMetrics().widthPixels - dp(28)) / visibleSeats - dp(5));
         for (int i = 0; i < players.length(); i++) {
             JSONObject player = players.optJSONObject(i);
             String name = i == seat ? "你" : "玩家 " + (i + 1);
             String details = player.has("score") ? player.optInt("score") + " 分" : player.optInt("count") + " 张";
-            TextView badge = label(seats, name + "  " + details + "\n累计 " + player.optInt("total") + " 点", 14, INK);
-            badge.setPadding(dp(10), dp(8), dp(10), dp(8));
-            badge.setBackground(shape(turn == i && !phase.equals("OVER") ? 0xff42634e : 0xff244237, 6));
+            boolean active = turn == i && !phase.equals("OVER");
+            LinearLayout badge = new LinearLayout(this);
+            badge.setOrientation(LinearLayout.VERTICAL);
+            badge.setGravity(Gravity.CENTER_HORIZONTAL);
+            badge.setPadding(dp(4), dp(6), dp(4), dp(5));
+            badge.setBackground(panel(active ? 0xff733438 : 0xff30322a, TABLE, active ? GOLD : GOLD_DIM, 10));
+            LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(seatWidth, -2);
+            params.setMargins(0, 0, dp(5), dp(8));
+            seats.addView(badge, params);
+            ImageView portrait = new ImageView(this);
+            portrait.setScaleType(ImageView.ScaleType.CENTER_CROP);
+            portrait.setBackground(panel(TABLE, TABLE, GOLD, 24));
+            portrait.setClipToOutline(true);
+            if (i == seat) portrait.setImageResource(R.mipmap.ic_launcher);
+            else portrait.setImageBitmap(portraits[i % portraits.length]);
+            badge.addView(portrait, new LinearLayout.LayoutParams(dp(42), dp(42)));
+            label(badge, name + " · " + details, 11, INK).setGravity(Gravity.CENTER);
+            label(badge, "累计 " + player.optInt("total"), 11, active ? GOLD : MUTED).setGravity(Gravity.CENTER);
         }
+    }
 
+    private void renderBoard() {
+        LinearLayout felt = row(content);
+        felt.setPadding(dp(6), dp(6), dp(6), dp(6));
+        felt.setBackground(panel(0xff164838, 0xff0b2e22, GOLD, 16));
+        LinearLayout marks = new LinearLayout(this);
+        marks.setOrientation(LinearLayout.VERTICAL);
+        felt.addView(marks, new LinearLayout.LayoutParams(dp(25), -2));
+        boardScroll = scroller(felt);
+        boardScroll.setLayoutParams(new LinearLayout.LayoutParams(0, -2, 1));
+        LinearLayout lanes = new LinearLayout(this);
+        lanes.setOrientation(LinearLayout.VERTICAL);
+        boardScroll.addView(lanes);
         JSONArray board = state.optJSONArray("board");
         for (int suit = 0; suit < 4; suit++) {
-            LinearLayout line = rail();
-            TextView marker = label(line, SUITS[suit] + "  ", 20, MUTED);
-            marker.setMinWidth(dp(34));
             JSONArray cards = board.optJSONArray(suit);
-            for (int i = 0; i < cards.length(); i++) card(line, cards.optInt(i), false);
+            TextView marker = label(marks, SUITS[suit], 19, suit % 2 == 1 ? 0xffffa290 : GOLD);
+            marker.setGravity(Gravity.CENTER);
+            marker.setLayoutParams(new LinearLayout.LayoutParams(-1, dp(44)));
+            LinearLayout line = row(lanes);
+            line.setGravity(Gravity.CENTER_VERTICAL);
+            line.setLayoutParams(new LinearLayout.LayoutParams(-2, dp(44)));
+            for (int rank = 0; rank < 13; rank++) {
+                int id = suit * 13 + rank;
+                if (containsCard(cards, id)) {
+                    card(line, id, false, false, id == latestPlaced);
+                } else {
+                    TextView slot = label(line, rank == 6 ? "7" : "·", 12, rank == 6 ? GOLD : 0xff74957f);
+                    slot.setGravity(Gravity.CENTER);
+                    slot.setLayoutParams(new LinearLayout.LayoutParams(dp(29), dp(36)));
+                    if (rank == 6) slot.setBackground(panel(0xff235546, 0xff12382c, GOLD_DIM, 4));
+                }
+            }
         }
-
-        int discard = state.optInt("discard", -1);
-        if (discard >= 0) label(content, "最近弃牌  " + cardName(discard), 15, MUTED);
-        if (phase.equals("OVER")) {
-            label(content, state.optString("result"), 22, INK);
-            if (room != null) button(content, "下一局", () -> { room.start(); local(""); });
-            else label(content, "等待房主开始下一局", 15, MUTED);
-        } else if (seat == turn && !disconnected) {
-            actions(phase);
-        } else label(content, "等待玩家 " + (turn + 1), 17, INK);
-
-        label(content, "你的手牌", 16, MUTED);
-        JSONArray hand = state.optJSONArray("hand");
-        LinearLayout cards = rail();
-        for (int i = 0; i < hand.length(); i++) card(cards, hand.optInt(i), phase.equals("PLAY") && seat == turn);
     }
 
     private void actions(String phase) {
         LinearLayout line = row(content);
         switch (phase) {
             case "READY":
-                button(line, "摸牌", () -> move("draw"));
-                button(line, "叫停", () -> move("stop"));
+                button(line, "摸牌", true, () -> move("draw"));
+                button(line, "叫停", false, () -> move("stop"));
                 break;
             case "PLAY":
-                label(line, selected < 0 ? "选一张手牌" : cardName(selected) + "  ", 16, INK);
+                if (selected < 0 && !state.optBoolean("attached")) label(line, "选一张手牌", 15, MUTED);
                 if (selected >= 0) {
-                    if (canPlace()) button(line, "贴牌", () -> move("place"));
-                    if (!state.optBoolean("attached")) button(line, "弃牌", () -> move("discard"));
+                    if (containsCard(state.optJSONArray("placeable"), selected)) button(line, "贴牌", true, () -> move("place"));
+                    if (!state.optBoolean("attached")) button(line, "弃牌", false, () -> move("discard"));
                 }
-                if (state.optBoolean("attached")) button(line, "结束回合", () -> move("finish"));
+                if (state.optBoolean("attached")) button(line, "结束回合", false, () -> move("finish"));
                 break;
             case "PAIR":
             case "FOURTH":
-                button(line, phase.equals("PAIR") ? "两张顶牌" : "第四张顶牌",
+                button(line, phase.equals("PAIR") ? "两张顶牌" : "第四张顶牌", true,
                         () -> move(phase.equals("PAIR") ? "pair" : "fourth"));
-                button(line, "跳过", () -> move("pass"));
+                button(line, "跳过", false, () -> move("pass"));
                 break;
             default: break;
         }
     }
 
-    private boolean canPlace() {
-        JSONArray placeable = state.optJSONArray("placeable");
-        for (int i = 0; i < placeable.length(); i++) {
-            if (placeable.optInt(i) == selected) return true;
+    private boolean containsCard(JSONArray cards, int card) {
+        for (int i = 0; i < cards.length(); i++) {
+            if (cards.optInt(i) == card) return true;
         }
         return false;
     }
@@ -346,14 +557,21 @@ public final class MainActivity extends Activity {
         return SUITS[card / 13] + ranks[Game.rank(card)];
     }
 
-    private void card(LinearLayout line, int card, boolean selectable) {
+    private void card(LinearLayout line, int card, boolean inHand, boolean selectable, boolean highlight) {
         int color = card == 53 || (card < 52 && card / 13 % 2 == 1) ? 0xffa63136 : 0xff182321;
-        TextView tile = label(line, cardName(card), selectable ? 19 : 15, color);
-        LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(dp(selectable ? 55 : 38), dp(selectable ? 76 : 32));
-        params.setMargins(0, dp(2), dp(3), dp(2));
+        boolean picked = selectable && selected == card;
+        String face = card >= 52 ? cardName(card) : cardName(card).substring(1) + "\n" + SUITS[card / 13];
+        TextView tile = label(line, face, inHand ? 17 : 12, color);
+        tile.setContentDescription(cardName(card));
+        tile.setTypeface(Typeface.create("serif", Typeface.BOLD));
+        tile.setIncludeFontPadding(false);
+        tile.setPadding(0, 0, 0, 0);
+        LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(dp(inHand ? 47 : 27), dp(inHand ? 64 : 36));
+        params.setMargins(0, dp(picked ? 0 : 4), dp(inHand ? 5 : 2), dp(picked ? 4 : 0));
         tile.setLayoutParams(params);
-        tile.setGravity(android.view.Gravity.CENTER);
-        tile.setBackground(shape(selectable && selected == card ? 0xfff1c976 : 0xfff4efdf, 5));
+        tile.setGravity(Gravity.CENTER);
+        tile.setBackground(panel(picked ? 0xffffe0a0 : 0xfffff4dd, 0xffebd6b5,
+                picked || highlight ? 0xffe49a27 : 0xffbba073, inHand ? 7 : 4));
         if (selectable) tile.setOnClickListener(view -> {
             if (busy) return;
             selected = selected == card ? -1 : card;
