@@ -15,7 +15,7 @@ final class Game {
     final int[] low = new int[4], high = new int[4];
     Phase phase = Phase.OVER;
     int player, discarded = -1, original, pair, passes;
-    boolean opened, attached;
+    boolean attached;
     String result = "";
     long revision;
 
@@ -47,13 +47,13 @@ final class Game {
 
     private void draw() {
         hands.get(player).add(take());
-        opened = attached = false;
+        attached = false;
         phase = deck.isEmpty() ? Phase.OVER : Phase.PLAY;
         if (phase == Phase.OVER) result = "牌黄了 · 累计点数不变";
     }
 
     boolean canPlace(int card) {
-        if (card < 0 || card >= 52 || opened) return false;
+        if (card < 0 || card >= 52) return false;
         int suit = card / 13, r = rank(card);
         if (r == 7) return !attached && low[suit] == 0;
         return low[suit] != 0 && (r == low[suit] - 1 || r == high[suit] + 1);
@@ -91,12 +91,13 @@ final class Game {
                 settle();
                 break;
             case "place":
-                if (phase != Phase.PLAY || hand.size() < 2 || !hand.contains(card) || !canPlace(card)) return false;
-                hand.remove(Integer.valueOf(card));
+                if (phase != Phase.PLAY || !hand.contains(card) || !canPlace(card)) return false;
                 int suit = card / 13, r = rank(card);
+                if (r != 7 && hand.size() < 2) return false;
+                hand.remove(Integer.valueOf(card));
                 if (r == 7) {
                     low[suit] = high[suit] = 7;
-                    opened = true;
+                    readyAfter(seat);
                 } else {
                     low[suit] = Math.min(low[suit], r);
                     high[suit] = Math.max(high[suit], r);
@@ -238,6 +239,6 @@ final class Game {
         return state.put("players", players).put("hand", hand).put("board", board)
                 .put("remaining", deck.size()).put("turn", player).put("phase", phase.name())
                 .put("discard", discarded).put("result", result).put("revision", revision)
-                .put("opened", opened).put("attached", attached);
+                .put("attached", attached);
     }
 }

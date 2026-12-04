@@ -194,7 +194,7 @@ public final class MainActivity extends Activity {
         if (busy) return;
         JSONObject command = new JSONObject();
         try {
-            command.put("token", token).put("join", join).put("action", move).put("card", selected)
+            command.put("protocol", Room.PROTOCOL).put("token", token).put("join", join).put("action", move).put("card", selected)
                     .put("round", state == null ? 0 : state.optInt("round"))
                     .put("revision", state == null ? -1 : state.optLong("revision", -1));
         } catch (JSONException error) {
@@ -215,12 +215,12 @@ public final class MainActivity extends Activity {
             handler.post(() -> {
                 if (session != requestSession) return;
                 busy = false;
-                if (reply != null && !reply.has("error")) {
+                if (reply != null && !reply.has("error") && reply.optInt("protocol") == Room.PROTOCOL) {
                     disconnected = false;
                     accept(reply);
                 } else if (join) {
                     host = token = null;
-                    toast(reply == null ? "连接失败，请检查 IP 和 Wi-Fi" : reply.optString("error"));
+                    toast(reply == null ? "连接失败，请检查 IP 和 Wi-Fi" : reply.optString("error", "请与房主使用同一版本"));
                 } else if (!move.isEmpty()) {
                     toast(reply == null ? "连接中断，正在重连" : reply.optString("error"));
                 }
@@ -332,10 +332,11 @@ public final class MainActivity extends Activity {
     }
 
     private boolean canPlace() {
-        if (selected >= 52 || state.optBoolean("opened") || state.optJSONArray("hand").length() < 2) return false;
+        if (selected >= 52) return false;
         JSONArray lane = state.optJSONArray("board").optJSONArray(selected / 13);
         if (lane.length() == 0) return Game.rank(selected) == 7 && !state.optBoolean("attached");
-        return selected == lane.optInt(0) - 1 || selected == lane.optInt(lane.length() - 1) + 1;
+        return state.optJSONArray("hand").length() >= 2
+                && (selected == lane.optInt(0) - 1 || selected == lane.optInt(lane.length() - 1) + 1);
     }
 
     private String cardName(int card) {

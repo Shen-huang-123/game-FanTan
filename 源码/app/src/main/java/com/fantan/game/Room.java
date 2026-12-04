@@ -15,6 +15,7 @@ import org.json.JSONObject;
 
 final class Room implements AutoCloseable {
     static final int PORT = 42707;
+    static final int PROTOCOL = 2;
     private final String[] tokens;
     private final int[] totals;
     private final boolean online;
@@ -68,6 +69,7 @@ final class Room implements AutoCloseable {
 
     private synchronized JSONObject request(JSONObject command) throws JSONException {
         if (closed) throw new JSONException("房间已关闭");
+        if (command.optInt("protocol") != PROTOCOL) throw new JSONException("请与房主使用同一版本");
         String token = command.getString("token");
         if (token.length() != 36) throw new JSONException("无效的玩家令牌");
         int seat = -1;
@@ -91,7 +93,7 @@ final class Room implements AutoCloseable {
         int joined = 0;
         for (String token : tokens) if (token != null) joined++;
         JSONObject state = game == null ? new JSONObject() : game.view(seat);
-        return state.put("seat", seat).put("capacity", tokens.length).put("joined", joined)
+        return state.put("protocol", PROTOCOL).put("seat", seat).put("capacity", tokens.length).put("joined", joined)
                 .put("round", round).put("lobby", game == null).put("online", online);
     }
 
