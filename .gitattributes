@@ -1,0 +1,2 @@
+.githooks/pre-commit text eol=lf
+源码/gradlew text eol=lf

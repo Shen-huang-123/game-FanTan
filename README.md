@@ -1,6 +1,22 @@
 # 贴7
 
-《贴7》是一款计划支持 2～6 人的安卓扑克牌游戏。
+《贴7》是一款支持 2～6 人的安卓扑克牌游戏。
+
+<!-- project-stats:start -->
+**AI 协作累计用量（本机可核对）** · **3,444,269 Token**
+
+**实际操作天数** · **1 天**（2026-12-04）
+
+用量记录更新至 2026-12-04 20:33:51（北京时间）
+<!-- project-stats:end -->
+
+[项目交接](项目交接_请新AI先读.md) · [版本记录](发布/版本记录.md) · [最新版安装包](安装包/最新版/FanTan-v0.1.0-debug.apk)
+
+## 文件布局
+
+- [源码](源码/) 存放安卓工程和 Gradle Wrapper。
+- [安装包](安装包/) 存放最新版 APK，历代版本可在 [GitHub Releases](https://github.com/Shen-huang-123/game-FanTan/releases) 下载。
+- [发布](发布/) 存放版本记录。
 
 ## 回合
 
@@ -34,4 +50,15 @@
 - 单机支持 2～6 个座位，玩家占一个座位，其他座位由电脑控制。
 - 局域网模式下，房主选人数并创建房间，好友连接同一个 Wi-Fi 后输入房主 IPv4 地址。房主开局时，未加入的座位交给电脑。
 - 叫停成功的赔付暂按对手人数排档。双人局赔 1 点，三到六人局的最低档为 1 点，最高档为对手人数。并列最高同付最高档，仅并列最低同付 1 点。
-- 用 Android Studio 打开项目，或用 JDK 21 和 Android SDK 36 运行 gradlew.bat assembleDebug。调试 APK 位于 app/build/outputs/apk/debug/。
+- 用 Android Studio 打开 源码/，或进入该目录后用 JDK 21 和 Android SDK 36 运行 gradlew.bat assembleDebug。调试 APK 位于 源码/app/build/outputs/apk/debug/。
+
+## 协作统计
+
+本机安装 Git 提交钩子后，提交时会刷新上方数字。新克隆可先检查现有钩子配置，再执行下面两条命令。
+
+```powershell
+git config --local core.hooksPath .githooks
+pwsh -NoProfile -File .githooks/update-readme-stats.ps1
+```
+
+Token 统计包括缓存输入。实际操作天数按北京时间，对本仓库 Git 提交日期和项目 Codex 有用量的会话轮次开始日期去重。没有操作记录的间隔日期不计入。本机未留存的聊天或未提交的手工操作可能漏计。GitHub 上的数字随含统计更新的提交推送刷新。

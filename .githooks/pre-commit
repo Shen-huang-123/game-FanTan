@@ -1,0 +1,17 @@
+#!/bin/sh
+set -eu
+
+cd "$(git rev-parse --show-toplevel)"
+if ! command -v pwsh >/dev/null 2>&1; then
+    echo "README stats skipped: PowerShell 7 (pwsh) is unavailable." >&2
+    exit 0
+fi
+if ! git diff --quiet -- README.md; then
+    echo "README stats skipped: README.md contains unstaged edits." >&2
+    exit 0
+fi
+if pwsh -NoProfile -File .githooks/update-readme-stats.ps1 -IncludeCommitDate; then
+    git add -- README.md
+else
+    echo "README stats could not be refreshed." >&2
+fi
