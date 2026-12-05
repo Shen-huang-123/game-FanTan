@@ -372,7 +372,7 @@ public final class MainActivity extends Activity {
         button(bar, "返回首页", false, this::showMenu);
 
         ruleSection("开局与回合", "2～6 人使用一副含大小王的牌，每人先拿 6 张。正常回合先决定是否叫停。继续打就摸一张，然后贴牌或弃一张。");
-        LinearLayout attachment = ruleSection("贴牌", "手里的 7 可单独打出，开启该花色的牌列，出 7 后立即交给下家。开列后可接两端的相邻点数。同一回合只能沿同花色的同一端连贴。贴过牌就不能弃牌，点「结束回合」交给下家。");
+        LinearLayout attachment = ruleSection("贴牌", "7 只能贴，不能弃。贴出手里的 7 会开启该花色的牌列，并立即交给下家。开列后可接两端的相邻点数。同一回合只能沿同花色的同一端连贴。贴过牌就不能弃牌，点「结束回合」交给下家。");
         LinearLayout example = row(attachment);
         example.setGravity(Gravity.CENTER_VERTICAL);
         for (int id = 19; id <= 22; id++) card(example, id, false, false, id == 22);
@@ -1067,7 +1067,9 @@ public final class MainActivity extends Activity {
                 if (selected < 0 && !state.optBoolean("attached")) label(line, "选一张手牌", 15, MUTED);
                 if (selected >= 0) {
                     if (containsCard(state.optJSONArray("placeable"), selected)) button(line, "贴牌", true, () -> move("place"));
-                    if (!state.optBoolean("attached")) button(line, "弃牌", false, () -> move("discard"));
+                    if (!state.optBoolean("attached") && Game.canDiscard(selected)) {
+                        button(line, "弃牌", false, () -> move("discard"));
+                    }
                 }
                 if (state.optBoolean("attached")) button(line, "结束回合", false, () -> move("finish"));
                 break;

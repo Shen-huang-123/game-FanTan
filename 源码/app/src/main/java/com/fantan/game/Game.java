@@ -32,6 +32,10 @@ final class Game {
 
     static int rank(int card) { return card >= 52 ? 14 + card - 52 : card % 13 + 1; }
 
+    static boolean canDiscard(int card) {
+        return card >= 0 && card < 54 && rank(card) != 7;
+    }
+
     static int score(List<Integer> hand) {
         int[] counts = new int[16];
         for (int card : hand) counts[rank(card)]++;
@@ -110,7 +114,8 @@ final class Game {
                 }
                 break;
             case "discard":
-                if (phase != Phase.PLAY || lastAttached >= 0 || !hand.remove(Integer.valueOf(card))) return false;
+                if (phase != Phase.PLAY || lastAttached >= 0 || !canDiscard(card)
+                        || !hand.remove(Integer.valueOf(card))) return false;
                 discarded = card;
                 original = player;
                 player = next(player);
@@ -213,7 +218,7 @@ final class Game {
                 int bestScore = Integer.MAX_VALUE;
                 for (int card : new ArrayList<>(hand)) {
                     if (action(player, "place", card)) return;
-                    if (lastAttached >= 0) continue;
+                    if (lastAttached >= 0 || !canDiscard(card)) continue;
                     List<Integer> remainder = new ArrayList<>(hand);
                     remainder.remove(Integer.valueOf(card));
                     int candidate = score(remainder);

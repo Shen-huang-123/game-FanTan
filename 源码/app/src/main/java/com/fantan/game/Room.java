@@ -18,7 +18,7 @@ import org.json.JSONObject;
 
 final class Room implements AutoCloseable {
     static final int PORT = 42707;
-    static final int PROTOCOL = 5;
+    static final int PROTOCOL = 6;
     static final int AVATARS = 4;
     static final int CUSTOM_AVATAR = AVATARS;
     static final int MAX_AVATAR_TEXT = 8000;
