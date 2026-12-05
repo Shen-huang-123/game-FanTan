@@ -78,7 +78,7 @@ public final class MainActivity extends Activity {
     private String pendingReady;
     private int pendingRound;
     private int count = 4, selected = -1, session, latestPlaced = -1;
-    private boolean busy, disconnected, focusPlaced, lobbyFullscreen;
+    private boolean busy, disconnected, focusPlaced, immersive;
 
     @Override public void onCreate(Bundle saved) {
         super.onCreate(saved);
@@ -131,8 +131,8 @@ public final class MainActivity extends Activity {
     }
 
     private void page() {
-        if (lobbyFullscreen) {
-            lobbyFullscreen = false;
+        if (immersive) {
+            immersive = false;
             applySystemBars();
         }
         ScrollView scroll = new ScrollView(this);
@@ -149,7 +149,7 @@ public final class MainActivity extends Activity {
         Window window = getWindow();
         if (Build.VERSION.SDK_INT >= 28) {
             WindowManager.LayoutParams params = window.getAttributes();
-            int cutoutMode = lobbyFullscreen ? WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
+            int cutoutMode = immersive ? WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
                     : WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_DEFAULT;
             if (params.layoutInDisplayCutoutMode != cutoutMode) {
                 params.layoutInDisplayCutoutMode = cutoutMode;
@@ -157,17 +157,17 @@ public final class MainActivity extends Activity {
             }
         }
         if (Build.VERSION.SDK_INT >= 30) {
-            window.setDecorFitsSystemWindows(!lobbyFullscreen);
+            window.setDecorFitsSystemWindows(!immersive);
             WindowInsetsController controller = window.getDecorView().getWindowInsetsController();
             if (controller != null) {
-                controller.setSystemBarsBehavior(lobbyFullscreen
+                controller.setSystemBarsBehavior(immersive
                         ? WindowInsetsController.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
                         : WindowInsetsController.BEHAVIOR_DEFAULT);
-                if (lobbyFullscreen) controller.hide(WindowInsets.Type.systemBars());
+                if (immersive) controller.hide(WindowInsets.Type.systemBars());
                 else controller.show(WindowInsets.Type.systemBars());
             }
         } else {
-            window.getDecorView().setSystemUiVisibility(lobbyFullscreen
+            window.getDecorView().setSystemUiVisibility(immersive
                     ? View.SYSTEM_UI_FLAG_LAYOUT_STABLE | View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN
                     | View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION | View.SYSTEM_UI_FLAG_FULLSCREEN
                     | View.SYSTEM_UI_FLAG_HIDE_NAVIGATION | View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY : 0);
@@ -176,12 +176,15 @@ public final class MainActivity extends Activity {
 
     @Override public void onWindowFocusChanged(boolean hasFocus) {
         super.onWindowFocusChanged(hasFocus);
-        if (hasFocus && lobbyFullscreen) applySystemBars();
+        if (hasFocus && immersive) applySystemBars();
     }
 
     @Override public void onConfigurationChanged(Configuration configuration) {
         super.onConfigurationChanged(configuration);
-        if (lobbyFullscreen) showMenu();
+        if (immersive) {
+            if (state != null && state.optBoolean("lobby")) showReadyRoom();
+            else showMenu();
+        }
     }
 
     private TextView label(LinearLayout parent, String value, int size, int color) {
@@ -261,7 +264,7 @@ public final class MainActivity extends Activity {
     private void showMenu() {
         float density = getResources().getDisplayMetrics().density;
         boolean landscape = getResources().getConfiguration().orientation == Configuration.ORIENTATION_LANDSCAPE;
-        lobbyFullscreen = true;
+        immersive = true;
         applySystemBars();
         FrameLayout backdrop = new FrameLayout(this);
         backdrop.setBackground(panel(TABLE, LobbyArt.BLACK, Color.TRANSPARENT, 0));
@@ -801,14 +804,17 @@ public final class MainActivity extends Activity {
     }
 
     private void showReadyRoom() {
-        if (lobbyFullscreen) {
-            lobbyFullscreen = false;
+        if (!immersive) {
+            immersive = true;
             applySystemBars();
         }
         float density = getResources().getDisplayMetrics().density;
         boolean online = state.optBoolean("online");
-        int headerHeight = Math.min(dp(186), Math.max(dp(86),
-                getResources().getDisplayMetrics().heightPixels / 5));
+        if (roomIllustration == null) roomIllustration = BitmapFactory.decodeResource(getResources(), R.drawable.ready_room_backdrop);
+        int width = getResources().getDisplayMetrics().widthPixels;
+        int height = getResources().getDisplayMetrics().heightPixels;
+        int artHeight = roomIllustration == null ? dp(120) : LobbyArt.roomHeaderHeight(roomIllustration, width);
+        int headerHeight = Math.min(artHeight, Math.max(dp(72), height * 34 / 100));
         LinearLayout roomPage = new LinearLayout(this);
         roomPage.setOrientation(LinearLayout.VERTICAL);
         if (roomIllustration == null) roomIllustration = BitmapFactory.decodeResource(getResources(), R.drawable.ready_room_backdrop);
@@ -847,6 +853,18 @@ public final class MainActivity extends Activity {
         footer.setPadding(dp(14), dp(5), dp(14), dp(12));
         footer.setBackground(panel(0x2010271f, 0xf0080f0d, Color.TRANSPARENT, 0));
         roomPage.addView(footer, new LinearLayout.LayoutParams(-1, -2));
+        roomPage.setOnApplyWindowInsetsListener((view, insets) -> {
+            DisplayCutout cutout = Build.VERSION.SDK_INT >= 28 ? insets.getDisplayCutout() : null;
+            int left = cutout == null ? 0 : cutout.getSafeInsetLeft();
+            int right = cutout == null ? 0 : cutout.getSafeInsetRight();
+            int top = cutout == null ? 0 : cutout.getSafeInsetTop();
+            int bottom = cutout == null ? 0 : cutout.getSafeInsetBottom();
+            if (Build.VERSION.SDK_INT >= 29) bottom = Math.max(bottom, insets.getMandatorySystemGestureInsets().bottom);
+            header.setPadding(dp(12) + left, dp(9) + top, dp(8) + right, 0);
+            list.setPadding(dp(14) + left, dp(4), dp(14) + right, dp(4));
+            footer.setPadding(dp(14) + left, dp(5), dp(14) + right, dp(12) + bottom);
+            return insets;
+        });
         readyControls(footer, true);
         setContentView(roomPage);
     }

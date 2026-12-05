@@ -48,8 +48,12 @@ final class LobbyArt {
         });
     }
 
+    static int roomHeaderHeight(Bitmap artwork, int width) {
+        return Math.round(artwork.getHeight() * .31f * width / artwork.getWidth());
+    }
+
     static Drawable roomBackdrop(float density, Bitmap artwork, float headerHeight) {
-        int split = Math.round(artwork.getHeight() * .29f);
+        int split = Math.round(artwork.getHeight() * .31f);
         Rect scene = new Rect(0, 0, artwork.getWidth(), split);
         Rect felt = new Rect(0, split, artwork.getWidth(), artwork.getHeight());
         return drawn(density, (canvas, paint, width, height) -> {
