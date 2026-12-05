@@ -104,7 +104,7 @@ public final class MainActivity extends Activity {
     private final Runnable pulse = new Runnable() {
         @Override public void run() {
             if (room != null) {
-                room.tick();
+                room.tick(android.os.SystemClock.uptimeMillis());
                 local("");
             } else if (host != null && !busy) {
                 remote(false, "");
@@ -795,8 +795,7 @@ public final class MainActivity extends Activity {
         renderSeats(seat, turn, phase);
         renderBoard();
 
-        int discard = state.optInt("discard", -1);
-        if (discard >= 0) label(content, "最近弃牌  " + cardName(discard), 14, MUTED);
+        showRecentMove();
 
         label(content, "你的手牌", 15, GOLD);
         JSONArray hand = state.optJSONArray("hand");
@@ -839,6 +838,35 @@ public final class MainActivity extends Activity {
         }
         restoreScroll(handScroll, handX);
         restoreScroll(seatsScroll, seatsX);
+    }
+
+    private void showRecentMove() {
+        int actor = state.optInt("moveSeat", -1);
+        if (actor < 0) {
+            int discard = state.optInt("discard", -1);
+            if (discard >= 0) label(content, "最近弃牌  " + cardName(discard), 14, MUTED);
+            return;
+        }
+        String name = state.optJSONArray("members").optJSONObject(actor).optString("name");
+        String verb;
+        switch (state.optString("moveKind")) {
+            case "draw": verb = "摸了一张牌"; break;
+            case "place": verb = "贴出"; break;
+            case "discard": verb = "弃出"; break;
+            case "pair": verb = "两张顶牌"; break;
+            case "fourth": verb = "第四张顶牌"; break;
+            default: return;
+        }
+        LinearLayout moveLine = row(content);
+        moveLine.setGravity(Gravity.CENTER_VERTICAL);
+        moveLine.setPadding(dp(8), 0, dp(8), 0);
+        moveLine.setBackground(panel(0xff233c32, 0xff15261f, GOLD_DIM, 8));
+        TextView caption = label(moveLine, name + " · " + verb, 14, INK);
+        caption.setSingleLine(true);
+        caption.setEllipsize(TextUtils.TruncateAt.END);
+        caption.setLayoutParams(new LinearLayout.LayoutParams(0, -2, 1));
+        int played = state.optInt("moveCard", -1);
+        if (played >= 0) card(moveLine, played, false, false, true);
     }
 
     private void showReadyRoom() {

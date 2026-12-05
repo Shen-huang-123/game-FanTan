@@ -19,6 +19,9 @@ import org.json.JSONObject;
 final class Room implements AutoCloseable {
     static final int PORT = 42707;
     static final int PROTOCOL = 6;
+    private static final long COMPUTER_STEP_MS = 1050;
+    private static final long COMPUTER_CARD_MS = 1250;
+    private long computerDueAt, computerRevision = -1;
     static final int AVATARS = 4;
     static final int CUSTOM_AVATAR = AVATARS;
     static final int MAX_AVATAR_TEXT = 8000;
@@ -73,15 +76,28 @@ final class Room implements AutoCloseable {
         String[] roundNames = new String[tokens.length];
         for (int i = 0; i < tokens.length; i++) roundNames[i] = displayName(i);
         game = new Game(totals, roundNames);
+        computerRevision = -1;
         game.player = round % totals.length;
         round++;
         Arrays.fill(ready, false);
     }
 
-    synchronized void tick() {
-        if (!closed && game != null && game.phase != Game.Phase.OVER && tokens[game.player] == null) {
-            game.playComputer();
+    synchronized void tick(long now) {
+        if (closed || game == null || game.phase == Game.Phase.OVER || tokens[game.player] != null) {
+            computerRevision = -1;
+            return;
         }
+        if (computerRevision != game.revision) {
+            scheduleComputer(now);
+        } else if (now >= computerDueAt) {
+            game.playComputer();
+            scheduleComputer(now);
+        }
+    }
+
+    private void scheduleComputer(long now) {
+        computerRevision = game.revision;
+        computerDueAt = now + (game.moveCard >= 0 ? COMPUTER_CARD_MS : COMPUTER_STEP_MS);
     }
 
     synchronized JSONObject host(String action, int card, int expectedRound, long revision,

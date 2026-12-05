@@ -16,6 +16,8 @@ final class Game {
     final int[] low = new int[4], high = new int[4];
     Phase phase = Phase.OVER;
     int player, discarded = -1, original, pair, passes;
+    int moveSeat = -1, moveCard = -1;
+    String moveKind = "";
     int lastAttached = -1;
     String result = "";
     long revision;
@@ -150,6 +152,13 @@ final class Game {
             default: return false;
         }
         skipUnavailableClaims();
+        if (action.equals("draw") || action.equals("place") || action.equals("discard")
+                || action.equals("pair") || action.equals("fourth")) {
+            moveSeat = seat;
+            moveKind = action;
+            moveCard = action.equals("draw") ? -1
+                    : action.equals("place") || action.equals("discard") ? card : discarded;
+        }
         revision++;
         return true;
     }
@@ -259,6 +268,7 @@ final class Game {
         return state.put("players", players).put("hand", hand).put("board", board)
                 .put("remaining", deck.size()).put("turn", player).put("phase", phase.name())
                 .put("discard", discarded).put("result", result).put("revision", revision)
-                .put("attached", lastAttached >= 0).put("placeable", placeable);
+                .put("attached", lastAttached >= 0).put("placeable", placeable)
+                .put("moveSeat", moveSeat).put("moveKind", moveKind).put("moveCard", moveCard);
     }
 }
