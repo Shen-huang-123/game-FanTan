@@ -79,6 +79,7 @@ public final class MainActivity extends Activity {
     private int pendingRound;
     private int count = 4, selected = -1, session, latestPlaced = -1;
     private boolean busy, disconnected, focusPlaced, immersive;
+    private boolean rulesVisible;
 
     @Override public void onCreate(Bundle saved) {
         super.onCreate(saved);
@@ -262,6 +263,7 @@ public final class MainActivity extends Activity {
     }
 
     private void showMenu() {
+        rulesVisible = false;
         float density = getResources().getDisplayMetrics().density;
         boolean landscape = getResources().getConfiguration().orientation == Configuration.ORIENTATION_LANDSCAPE;
         immersive = true;
@@ -335,6 +337,7 @@ public final class MainActivity extends Activity {
         lobbyButton(menu, "单机开局", LobbyArt.Symbol.CARDS, true, () -> create(false));
         lobbyButton(menu, "创建局域网房间", LobbyArt.Symbol.HOST, false, () -> create(true));
         lobbyButton(menu, "加入局域网房间", LobbyArt.Symbol.JOIN, false, this::showJoin);
+        lobbyButton(menu, "玩法规则", LobbyArt.Symbol.CARDS, false, this::showRules);
         LinearLayout profileLine = row(menu);
         profileLine.setGravity(Gravity.CENTER_VERTICAL);
         profileLine.setBackground(LobbyArt.profile(density));
@@ -356,6 +359,41 @@ public final class MainActivity extends Activity {
         edit.setCompoundDrawablesRelative(lobbyIcon(LobbyArt.Symbol.EDIT, 14), null, null, null);
         edit.setBackground(new RippleDrawable(ColorStateList.valueOf(0x35f2d9a5), null,
                 panel(0xffffffff, 0xffffffff, Color.TRANSPARENT, 6)));
+    }
+
+    private void showRules() {
+        rulesVisible = true;
+        page();
+        LinearLayout bar = row(content);
+        bar.setGravity(Gravity.CENTER_VERTICAL);
+        TextView title = label(bar, "玩法规则", 24, GOLD);
+        title.setTypeface(Typeface.DEFAULT, Typeface.BOLD);
+        title.setLayoutParams(new LinearLayout.LayoutParams(0, -2, 1));
+        button(bar, "返回首页", false, this::showMenu);
+
+        ruleSection("开局与回合", "2～6 人使用一副含大小王的牌，每人先拿 6 张。正常回合先决定是否叫停。继续打就摸一张，然后贴牌或弃一张。");
+        LinearLayout attachment = ruleSection("贴牌", "手里的 7 可单独打出，开启该花色的牌列，出 7 后立即交给下家。开列后可接两端的相邻点数。同一回合只能沿同花色的同一端连贴。贴过牌就不能弃牌，点「结束回合」交给下家。");
+        LinearLayout example = row(attachment);
+        example.setGravity(Gravity.CENTER_VERTICAL);
+        for (int id = 19; id <= 22; id++) card(example, id, false, false, id == 22);
+        label(attachment, "例如贴过 ♥8、♥9 后，只能接 ♥10。", 13, MUTED);
+        ruleSection("顶牌与补摸", "A 弃一张 9 后，B 可用两张同点数牌顶 A。没有第四张时 A 补摸，有人出第四张则改由 B 补摸。顶牌用掉的牌都离手。补摸时不能叫停，仍可贴牌或弃牌。新弃出的牌还能再被顶，无人再顶就交给下家。");
+        ruleSection("手牌怎么算分", "A 算 1 分，2～10 按牌面计分，7 例外，算 25 分。J、Q、K 分别算 11、12、13 分。大小王各 30 分。同点数四张合计 0 分，大小王同时在手也合计 0 分。");
+        ruleSection("叫停与结算", "累计点数从 0 开始。叫停者是唯一最低分才赢。如果有人手牌分低于或等于叫停者，叫停者向这些对手每人赔 12 点。\n\n四人局叫停成功时，三位对手从高到低各赔 3、2、1 点。并列最高各赔 3 点，仅并列最低各赔 1 点。\n\n其他人数按当前版本结算。双人局对手赔 1 点。三至六人局，最高档赔对手人数，最低档赔 1 点，居中档赔 1 点加上低于该对手的对手人数。同为最高与最低时按最高档。");
+        ruleSection("牌黄", "摸到最后一张牌时立即结束本局，无人获胜，累计点数不变。");
+    }
+
+    private LinearLayout ruleSection(String title, String copy) {
+        LinearLayout section = new LinearLayout(this);
+        section.setOrientation(LinearLayout.VERTICAL);
+        section.setPadding(dp(16), dp(10), dp(16), dp(12));
+        section.setBackground(panel(0xff20372c, 0xff10231b, GOLD_DIM, 12));
+        LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(-1, -2);
+        params.topMargin = dp(10);
+        content.addView(section, params);
+        label(section, title, 18, GOLD).setTypeface(Typeface.DEFAULT, Typeface.BOLD);
+        label(section, copy, 15, INK).setLineSpacing(dp(3), 1f);
+        return section;
     }
 
     private RippleDrawable menuRipple(Drawable artwork) {
@@ -1082,6 +1120,7 @@ public final class MainActivity extends Activity {
 
     @Override public void onBackPressed() {
         if (room != null || host != null) leave();
+        else if (rulesVisible) showMenu();
         else super.onBackPressed();
     }
 
