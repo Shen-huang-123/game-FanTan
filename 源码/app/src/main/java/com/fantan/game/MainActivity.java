@@ -66,7 +66,7 @@ public final class MainActivity extends Activity {
     private final ExecutorService network = Executors.newSingleThreadExecutor();
     private LinearLayout content;
     private HorizontalScrollView boardScroll, handScroll, seatsScroll;
-    private Bitmap menuIllustration;
+    private Bitmap menuIllustration, roomIllustration;
     private final Bitmap[] portraits = new Bitmap[PORTRAIT_RESOURCES.length];
     private final LruCache<String, Bitmap> avatarCache = new LruCache<>(12);
     private Room room;
@@ -811,7 +811,8 @@ public final class MainActivity extends Activity {
                 getResources().getDisplayMetrics().heightPixels / 5));
         LinearLayout roomPage = new LinearLayout(this);
         roomPage.setOrientation(LinearLayout.VERTICAL);
-        if (menuIllustration != null) roomPage.setBackground(LobbyArt.roomBackdrop(density, menuIllustration, headerHeight / density));
+        if (roomIllustration == null) roomIllustration = BitmapFactory.decodeResource(getResources(), R.drawable.ready_room_backdrop);
+        if (roomIllustration != null) roomPage.setBackground(LobbyArt.roomBackdrop(density, roomIllustration, headerHeight / density));
         else roomPage.setBackgroundColor(TABLE);
 
         LinearLayout header = row(roomPage);
@@ -822,7 +823,8 @@ public final class MainActivity extends Activity {
         title.setGravity(Gravity.CENTER);
         title.setTypeface(Typeface.DEFAULT, Typeface.BOLD);
         title.setBackground(LobbyArt.heading(density));
-        title.setLayoutParams(new LinearLayout.LayoutParams(0, dp(52), 1));
+        title.setLayoutParams(new LinearLayout.LayoutParams(dp(150), dp(52)));
+        header.addView(new View(this), new LinearLayout.LayoutParams(0, 1, 1));
         button(header, "退出", false, this::leave);
 
         ScrollView seats = new ScrollView(this);
