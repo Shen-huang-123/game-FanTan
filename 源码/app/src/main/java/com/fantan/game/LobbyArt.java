@@ -21,7 +21,7 @@ final class LobbyArt {
     private static final int RED = 0xffa52b38;
     private static final float FELT_START = .515f;
 
-    enum Symbol { CARDS, HOST, JOIN, EDIT }
+    enum Symbol { CARDS, HOST, JOIN, EDIT, BACK }
 
     private LobbyArt() {}
 
@@ -155,6 +155,22 @@ final class LobbyArt {
         });
     }
 
+    static Drawable roomPlate(float density, boolean highlighted) {
+        return drawn(density, (canvas, paint, width, height) -> {
+            Path plate = ornamentalBezel(new RectF(1, 1, width - 1, height - 1), 15);
+            fill(paint, highlighted ? vertical(height, 0xff732d39, 0xff4a1824, 0xff2d1119)
+                    : vertical(height, 0xff234337, 0xff122c25, 0xff0c1b17));
+            canvas.drawPath(plate, paint);
+            stroke(paint, vertical(height, highlighted ? 0xffffd89b : 0xffc3a572,
+                    0xff806039, highlighted ? 0xffedb96f : 0xffa48758), highlighted ? 1.4f : .95f);
+            canvas.drawPath(plate, paint);
+            color(paint, 0x35ffe0ac);
+            paint.setStyle(Paint.Style.STROKE);
+            paint.setStrokeWidth(.7f);
+            canvas.drawPath(ornamentalBezel(new RectF(4, 4, width - 4, height - 4), 13), paint);
+        });
+    }
+
     static Drawable profile(float density) {
         return drawn(density, (canvas, paint, width, height) -> {
             Path plate = bezel(new RectF(.6f, .6f, width - .6f, height - .6f), 10);
@@ -176,6 +192,11 @@ final class LobbyArt {
             paint.setStrokeCap(Paint.Cap.ROUND);
             paint.setStyle(Paint.Style.STROKE);
             switch (symbol) {
+                case BACK:
+                    canvas.drawLine(5, 12, 20, 12, paint);
+                    canvas.drawLine(5, 12, 11, 6, paint);
+                    canvas.drawLine(5, 12, 11, 18, paint);
+                    break;
                 case CARDS:
                     canvas.save();
                     canvas.rotate(-21, 9, 12);

@@ -821,17 +821,26 @@ public final class MainActivity extends Activity {
         if (roomIllustration != null) roomPage.setBackground(LobbyArt.roomBackdrop(density, roomIllustration, headerHeight / density));
         else roomPage.setBackgroundColor(TABLE);
 
-        LinearLayout header = row(roomPage);
+        FrameLayout roomHero = new FrameLayout(this);
+        roomPage.addView(roomHero, new LinearLayout.LayoutParams(-1, headerHeight));
+        roomHero.addView(new LobbyMotion(this), new FrameLayout.LayoutParams(-1, -1));
+        LinearLayout header = new LinearLayout(this);
+        roomHero.addView(header, new FrameLayout.LayoutParams(-1, -1));
         header.setGravity(Gravity.TOP);
         header.setPadding(dp(12), dp(9), dp(8), 0);
-        header.setLayoutParams(new LinearLayout.LayoutParams(-1, headerHeight));
         TextView title = label(header, online ? "局域网房间" : "单机房间", 19, INK);
         title.setGravity(Gravity.CENTER);
         title.setTypeface(Typeface.DEFAULT, Typeface.BOLD);
         title.setBackground(LobbyArt.heading(density));
         title.setLayoutParams(new LinearLayout.LayoutParams(dp(150), dp(52)));
         header.addView(new View(this), new LinearLayout.LayoutParams(0, 1, 1));
-        button(header, "退出", false, this::leave);
+        Button exit = button(header, "退出", false, this::leave);
+        exit.setTextColor(GOLD);
+        exit.setTextSize(13);
+        exit.setBackground(menuRipple(LobbyArt.roomPlate(density, false)));
+        exit.setCompoundDrawablesRelative(lobbyIcon(LobbyArt.Symbol.BACK, 15), null, null, null);
+        exit.setCompoundDrawablePadding(dp(4));
+        LobbyMotion.addPressFeedback(exit);
 
         ScrollView seats = new ScrollView(this);
         seats.setFillViewport(true);
@@ -877,9 +886,8 @@ public final class MainActivity extends Activity {
             boolean self = i == localSeat;
             LinearLayout line = row(list);
             line.setGravity(Gravity.CENTER_VERTICAL);
-            line.setPadding(dp(9), dp(4), dp(9), dp(4));
-            line.setBackground(panel(self ? 0xff772b34 : 0xff244a3e,
-                    self ? 0xff481b25 : 0xff112920, self ? GOLD : GOLD_DIM, 12));
+            line.setPadding(dp(13), dp(4), dp(15), dp(4));
+            line.setBackground(LobbyArt.roomPlate(getResources().getDisplayMetrics().density, self));
             LinearLayout.LayoutParams lineParams = new LinearLayout.LayoutParams(-1, dp(53));
             lineParams.bottomMargin = dp(5);
             line.setLayoutParams(lineParams);
