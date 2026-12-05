@@ -365,7 +365,7 @@ public final class MainActivity extends Activity {
         return icon;
     }
 
-    private void lobbyButton(LinearLayout parent, String title, LobbyArt.Symbol symbol, boolean primary, Runnable click) {
+    private Button lobbyButton(LinearLayout parent, String title, LobbyArt.Symbol symbol, boolean primary, Runnable click) {
         Button control = button(parent, title, primary, click);
         LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(-1, dp(primary ? 54 : 48));
         params.setMargins(0, dp(3), 0, dp(3));
@@ -376,6 +376,7 @@ public final class MainActivity extends Activity {
         control.setCompoundDrawablesRelative(lobbyIcon(symbol, primary ? 23 : 20), null, null, null);
         control.setBackground(menuRipple(LobbyArt.button(getResources().getDisplayMetrics().density, primary)));
         LobbyMotion.addPressFeedback(control);
+        return control;
     }
 
     private ImageView avatarView(int choice, String thumbnail, String description) {
@@ -728,6 +729,10 @@ public final class MainActivity extends Activity {
 
     private void refresh() {
         if (state == null) return;
+        if (state.optBoolean("lobby")) {
+            showReadyRoom();
+            return;
+        }
         int boardX = boardScroll == null ? -1 : boardScroll.getScrollX();
         int handX = handScroll == null ? 0 : handScroll.getScrollX();
         int seatsX = seatsScroll == null ? 0 : seatsScroll.getScrollX();
@@ -739,17 +744,6 @@ public final class MainActivity extends Activity {
         tableTitle.setLayoutParams(new LinearLayout.LayoutParams(0, -2, 1));
         button(title, "退出", false, this::leave);
         if (disconnected) label(content, "连接中断 · 正在重连", 16, 0xffffbd80);
-        if (state.optBoolean("lobby")) {
-            boolean online = state.optBoolean("online");
-            heading(online ? "局域网房间" : "单机房间");
-            if (online && room != null) {
-                label(content, "房主 IP  " + Room.addresses(), 16, MUTED);
-                label(content, "请让好友连接同一 Wi-Fi，再输入这个地址。空位由电脑补齐。", 15, MUTED);
-            }
-            renderLobbyMembers();
-            readyControls(true);
-            return;
-        }
 
         int seat = state.optInt("seat"), turn = state.optInt("turn");
         String phase = state.optString("phase");
@@ -806,43 +800,110 @@ public final class MainActivity extends Activity {
         restoreScroll(seatsScroll, seatsX);
     }
 
-    private void renderLobbyMembers() {
+    private void showReadyRoom() {
+        if (lobbyFullscreen) {
+            lobbyFullscreen = false;
+            applySystemBars();
+        }
+        float density = getResources().getDisplayMetrics().density;
+        boolean online = state.optBoolean("online");
+        int headerHeight = Math.min(dp(186), Math.max(dp(86),
+                getResources().getDisplayMetrics().heightPixels / 5));
+        LinearLayout roomPage = new LinearLayout(this);
+        roomPage.setOrientation(LinearLayout.VERTICAL);
+        if (menuIllustration != null) roomPage.setBackground(LobbyArt.roomBackdrop(density, menuIllustration, headerHeight / density));
+        else roomPage.setBackgroundColor(TABLE);
+
+        LinearLayout header = row(roomPage);
+        header.setGravity(Gravity.TOP);
+        header.setPadding(dp(12), dp(9), dp(8), 0);
+        header.setLayoutParams(new LinearLayout.LayoutParams(-1, headerHeight));
+        TextView title = label(header, online ? "局域网房间" : "单机房间", 19, INK);
+        title.setGravity(Gravity.CENTER);
+        title.setTypeface(Typeface.DEFAULT, Typeface.BOLD);
+        title.setBackground(LobbyArt.heading(density));
+        title.setLayoutParams(new LinearLayout.LayoutParams(0, dp(52), 1));
+        button(header, "退出", false, this::leave);
+
+        ScrollView seats = new ScrollView(this);
+        seats.setFillViewport(true);
+        roomPage.addView(seats, new LinearLayout.LayoutParams(-1, 0, 1));
+        LinearLayout list = new LinearLayout(this);
+        list.setOrientation(LinearLayout.VERTICAL);
+        list.setGravity(Gravity.CENTER_VERTICAL);
+        list.setPadding(dp(14), dp(4), dp(14), dp(4));
+        seats.addView(list);
+        if (disconnected) label(list, "连接中断 · 正在重连", 14, 0xffffbd80);
+        if (online && room != null) {
+            label(list, "房主 IP  " + Room.addresses(), 14, GOLD);
+            label(list, "好友连接同一 Wi-Fi 后输入此地址", 12, MUTED);
+        }
+        renderLobbyMembers(list);
+
+        LinearLayout footer = new LinearLayout(this);
+        footer.setOrientation(LinearLayout.VERTICAL);
+        footer.setPadding(dp(14), dp(5), dp(14), dp(12));
+        footer.setBackground(panel(0x2010271f, 0xf0080f0d, Color.TRANSPARENT, 0));
+        roomPage.addView(footer, new LinearLayout.LayoutParams(-1, -2));
+        readyControls(footer, true);
+        setContentView(roomPage);
+    }
+
+    private void renderLobbyMembers(LinearLayout list) {
         JSONArray members = state.optJSONArray("members");
         int localSeat = state.optInt("seat");
         for (int i = 0; i < members.length(); i++) {
             JSONObject member = members.optJSONObject(i);
-            LinearLayout line = row(content);
+            boolean self = i == localSeat;
+            LinearLayout line = row(list);
             line.setGravity(Gravity.CENTER_VERTICAL);
-            line.setPadding(dp(8), dp(3), dp(8), dp(3));
-            line.addView(avatarView(member.optInt("avatar"), member.optString("photo"), null), new LinearLayout.LayoutParams(dp(36), dp(36)));
+            line.setPadding(dp(9), dp(4), dp(9), dp(4));
+            line.setBackground(panel(self ? 0xff772b34 : 0xff244a3e,
+                    self ? 0xff481b25 : 0xff112920, self ? GOLD : GOLD_DIM, 12));
+            LinearLayout.LayoutParams lineParams = new LinearLayout.LayoutParams(-1, dp(53));
+            lineParams.bottomMargin = dp(5);
+            line.setLayoutParams(lineParams);
+            ImageView avatarImage = avatarView(member.optInt("avatar"), member.optString("photo"), null);
+            avatarImage.setPadding(dp(1), dp(1), dp(1), dp(1));
+            line.addView(avatarImage, new LinearLayout.LayoutParams(dp(43), dp(43)));
             String name = member.optString("name");
-            if (i == localSeat) name += "（你）";
-            if (i == 0) name += " · 房主";
-            TextView title = label(line, name, 15, INK);
-            title.setPadding(dp(8), 0, dp(4), 0);
+            if (self) name += "（你）";
+            LinearLayout identity = new LinearLayout(this);
+            identity.setOrientation(LinearLayout.VERTICAL);
+            identity.setPadding(dp(8), 0, dp(4), 0);
+            line.addView(identity, new LinearLayout.LayoutParams(0, -2, 1));
+            TextView title = label(identity, name, 15, INK);
+            title.setPadding(0, 0, 0, 0);
             title.setSingleLine(true);
             title.setEllipsize(TextUtils.TruncateAt.END);
-            title.setLayoutParams(new LinearLayout.LayoutParams(0, -2, 1));
-            label(line, member.optBoolean("computer") ? "自动准备"
+            if (i == 0) label(identity, "♛ 房主", 11, GOLD).setPadding(0, 0, 0, 0);
+            TextView status = label(line, member.optBoolean("computer") ? "自动准备"
                     : member.optBoolean("ready") ? "已准备" : "未准备", 13,
-                    member.optBoolean("ready") ? GOLD : MUTED);
+                    member.optBoolean("ready") ? 0xff9de9c6 : 0xffdfc9b2);
+            status.setPadding(dp(7), dp(4), dp(7), dp(4));
+            status.setBackground(panel(0x4908110e, 0x4908110e, Color.TRANSPARENT, 12));
         }
     }
 
     private void readyControls(boolean firstRound) {
+        readyControls(content, firstRound);
+    }
+
+    private void readyControls(LinearLayout parent, boolean firstRound) {
         if (disconnected) return;
         int seat = state.optInt("seat");
         boolean isReady = state.optJSONArray("members").optJSONObject(seat).optBoolean("ready");
-        LinearLayout row = row(content);
-        button(row, "编辑资料", false, this::editProfile);
-        button(row, isReady ? "取消准备" : "准备", !isReady, () -> move(isReady ? "unready" : "ready"));
+        LinearLayout row = row(parent);
+        profileAction(row, "编辑资料", false, this::editProfile);
+        profileAction(row, isReady ? "取消准备" : "准备", !isReady, () -> move(isReady ? "unready" : "ready"));
         boolean everyoneReady = state.optBoolean("canStart");
         if (seat == 0) {
-            Button start = button(content, firstRound ? "开始游戏" : "开始下一局", everyoneReady, () -> move("start"));
+            Button start = lobbyButton(parent, firstRound ? "开始游戏" : "开始下一局",
+                    LobbyArt.Symbol.CARDS, everyoneReady, () -> move("start"));
             start.setEnabled(everyoneReady);
             if (!everyoneReady) start.setAlpha(.55f);
         } else if (isReady) {
-            label(content, everyoneReady ? "全员已准备，等待房主开局" : "等待其他玩家准备", 15, MUTED);
+            label(parent, everyoneReady ? "全员已准备，等待房主开局" : "等待其他玩家准备", 15, MUTED);
         }
     }
 

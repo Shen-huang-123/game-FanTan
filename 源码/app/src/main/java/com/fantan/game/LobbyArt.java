@@ -48,6 +48,21 @@ final class LobbyArt {
         });
     }
 
+    static Drawable roomBackdrop(float density, Bitmap artwork, float headerHeight) {
+        int split = Math.round(artwork.getHeight() * FELT_START);
+        Rect scene = new Rect(0, Math.round(artwork.getHeight() * .245f), artwork.getWidth(), split);
+        Rect felt = new Rect(0, split, artwork.getWidth(), artwork.getHeight());
+        return drawn(density, (canvas, paint, width, height) -> {
+            paint.setShader(null);
+            paint.setAlpha(255);
+            paint.setFilterBitmap(true);
+            canvas.drawBitmap(artwork, scene, new RectF(0, 0, width, headerHeight), paint);
+            canvas.drawBitmap(artwork, felt, new RectF(0, headerHeight, width, height), paint);
+            fill(paint, vertical(headerHeight, 0xb0080f0d, 0x00080f0d));
+            canvas.drawRect(0, 0, width, headerHeight, paint);
+        });
+    }
+
     static Drawable heading(float density) {
         return drawn(density, (canvas, paint, width, height) -> {
             float center = width / 2, y = height / 2;
