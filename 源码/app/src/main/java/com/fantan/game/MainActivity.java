@@ -78,6 +78,7 @@ public final class MainActivity extends Activity {
     private final Bitmap[] portraits = new Bitmap[PORTRAIT_RESOURCES.length];
     private final LruCache<String, Bitmap> avatarCache = new LruCache<>(12);
     private Room room;
+    private Room closingRoom;
     private ToneGenerator feedbackTone;
     private String savedSoloKey = "";
     private NearbyRooms advertisedRoom, roomBrowser;
@@ -317,7 +318,17 @@ public final class MainActivity extends Activity {
         saveSolo();
         if (advertisedRoom != null) advertisedRoom.close();
         advertisedRoom = null;
-        if (room != null) room.close();
+        if (room != null) {
+            if (room.announceClosure()) {
+                if (closingRoom != null) closingRoom.close();
+                Room closing = room;
+                closingRoom = closing;
+                handler.postDelayed(() -> {
+                    closing.close();
+                    if (closingRoom == closing) closingRoom = null;
+                }, 8000);
+            } else room.close();
+        }
         if (host != null && token != null) {
             String address = host, ticket = token;
             network.submit(() -> {
@@ -974,8 +985,13 @@ public final class MainActivity extends Activity {
         list.setOrientation(LinearLayout.VERTICAL);
         scroll.addView(list);
         AlertDialog dialog = new AlertDialog.Builder(this).setTitle("附近房间").setView(body)
-                .setNegativeButton("取消", null).setNeutralButton("手填 IP", (d, which) -> showManualJoin())
+                .setNegativeButton("取消", null)
                 .create();
+        Button manual = button(body, "手填 IP", false, () -> {
+            dialog.dismiss();
+            showManualJoin();
+        });
+        manual.setLayoutParams(new LinearLayout.LayoutParams(-1, dp(48)));
         NearbyRooms browser = new NearbyRooms(this);
         roomBrowser = browser;
         dialog.setOnDismissListener(d -> {
@@ -983,10 +999,13 @@ public final class MainActivity extends Activity {
             if (roomBrowser == browser) roomBrowser = null;
         });
         dialog.show();
+        long openedAt = SystemClock.uptimeMillis();
         browser.browse(rooms -> {
             if (!dialog.isShowing()) return;
             list.removeAllViews();
-            status.setText(rooms.isEmpty() ? "暂未找到房间，仍在查找…" : "选择要加入的房间");
+            status.setText(!rooms.isEmpty() ? "选择要加入的房间"
+                    : SystemClock.uptimeMillis() - openedAt < 2500
+                    ? "正在查找同一 Wi-Fi 下的房间…" : "暂未找到房间，可手填房主 IP");
             for (String address : rooms.keySet()) {
                 JSONObject info = rooms.get(address);
                 int joined = info.optInt("joined"), capacity = info.optInt("capacity");
@@ -1050,6 +1069,10 @@ public final class MainActivity extends Activity {
     private void create(boolean online, Long seed) {
         if (busy) return;
         try {
+            if (online && closingRoom != null) {
+                closingRoom.close();
+                closingRoom = null;
+            }
             room = new Room(count, online, fastComputers());
             if (seed != null) room.setDealSeed(seed);
             savedSoloKey = "";
@@ -2087,8 +2110,11 @@ public final class MainActivity extends Activity {
         seats.addView(list);
         if (disconnected) label(list, "连接中断 · 正在重连", 14, 0xffffbd80);
         if (online && room != null) {
-            label(list, "房主 IP  " + Room.addresses(), 14, GOLD);
-            label(list, "好友连接同一 Wi-Fi 后输入此地址", 12, MUTED);
+            String addresses = Room.addresses();
+            label(list, "房主 IP  " + addresses, 14, GOLD);
+            Button invite = button(list, "复制邀请", false, () -> copyRoomInvite(addresses));
+            invite.setEnabled(validAddress(addresses.split(" / ")[0]));
+            invite.setLayoutParams(new LinearLayout.LayoutParams(-1, dp(48)));
         }
         renderLobbyMembers(list);
 
@@ -2111,6 +2137,16 @@ public final class MainActivity extends Activity {
         });
         readyControls(footer);
         setContentView(roomPage);
+    }
+
+    private void copyRoomInvite(String addresses) {
+        android.content.ClipboardManager clipboard = (android.content.ClipboardManager) getSystemService(CLIPBOARD_SERVICE);
+        if (clipboard == null) return;
+        String invite = "一起来玩《贴7》\n房主：" + nickname + " · " + state.optInt("capacity") + " 人桌"
+                + "\n房主 IP：" + addresses
+                + "\n连接同一 Wi-Fi，打开《贴7》→ 加入局域网房间。搜不到时点「手填 IP」，输入上面的地址。";
+        clipboard.setPrimaryClip(android.content.ClipData.newPlainText("贴7 房间邀请", invite));
+        toast("已复制房间邀请");
     }
 
     private void renderLobbyMembers(LinearLayout list) {
@@ -2153,6 +2189,7 @@ public final class MainActivity extends Activity {
         if (disconnected) return;
         int seat = state.optInt("seat");
         boolean isReady = state.optJSONArray("members").optJSONObject(seat).optBoolean("ready");
+        showReadyProgress(parent);
         LinearLayout row = row(parent);
         profileAction(row, "编辑资料", false, this::editProfile);
         profileAction(row, isReady ? "取消准备" : "准备", !isReady, () -> move(isReady ? "unready" : "ready"));
@@ -2162,9 +2199,27 @@ public final class MainActivity extends Activity {
                     LobbyArt.Symbol.CARDS, everyoneReady, () -> move("start"));
             start.setEnabled(everyoneReady);
             if (!everyoneReady) start.setAlpha(.55f);
-        } else if (isReady) {
-            label(parent, everyoneReady ? "全员已准备，等待房主开局" : "等待其他玩家准备", 15, MUTED);
         }
+    }
+
+    private void showReadyProgress(LinearLayout parent) {
+        JSONArray members = state.optJSONArray("members");
+        java.util.List<String> waiting = new java.util.ArrayList<>();
+        int computers = 0;
+        for (int i = 0; i < members.length(); i++) {
+            JSONObject member = members.optJSONObject(i);
+            if (member.optBoolean("computer")) computers++;
+            else if (!member.optBoolean("ready")) {
+                waiting.add(i == state.optInt("seat") ? "你" : member.optString("name"));
+            }
+        }
+        String lineup = (members.length() - computers) + " 位真人 · " + computers + " 位电脑补位";
+        label(parent, lineup, 12, GOLD).setGravity(Gravity.CENTER);
+        String summary = waiting.isEmpty() ? "全员已准备，等待房主开局" : "还差 " + waiting.get(0) + " 准备";
+        if (waiting.size() > 1) summary += "（共 " + waiting.size() + " 位未准备）";
+        TextView status = label(parent, summary, 12, INK);
+        status.setGravity(Gravity.CENTER);
+        if (!waiting.isEmpty()) status.setContentDescription("未准备：" + android.text.TextUtils.join("、", waiting));
     }
 
     private void restoreScroll(HorizontalScrollView view, int x) {
@@ -2432,6 +2487,7 @@ public final class MainActivity extends Activity {
         photoCallback = null;
         handler.removeCallbacks(pulse);
         if (room != null) room.close();
+        if (closingRoom != null) closingRoom.close();
         if (feedbackTone != null) feedbackTone.release();
         network.shutdownNow();
         super.onDestroy();

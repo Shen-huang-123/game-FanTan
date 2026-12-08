@@ -382,7 +382,7 @@ final class Room implements AutoCloseable {
     }
 
     private synchronized JSONObject request(JSONObject command) throws JSONException {
-        if (closed) throw new JSONException("房间已关闭");
+        if (closed) return new JSONObject().put("error", "房主已关闭房间").put("seatLost", true);
         if (command.optInt("protocol") != PROTOCOL) throw new JSONException("请与房主使用同一版本");
         if (command.optString("action").equals("describe")) {
             int joined = 0;
@@ -427,6 +427,16 @@ final class Room implements AutoCloseable {
         apply(seat, command.optString("action"), command.optInt("card", -1),
                 command.optInt("round"), command.optLong("revision", -1));
         return snapshot(seat);
+    }
+
+    synchronized boolean announceClosure() {
+        if (!online || closed) return false;
+        for (int seat = 1; seat < tokens.length; seat++) {
+            if (tokens[seat] == null) continue;
+            closed = true;
+            return true;
+        }
+        return false;
     }
 
     private JSONObject snapshot(int seat) throws JSONException {
