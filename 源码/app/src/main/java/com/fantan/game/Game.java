@@ -10,6 +10,8 @@ import org.json.JSONObject;
 final class Game {
     enum Phase { READY, PLAY, PAIR, FOURTH, OVER }
     final int[] totals;
+    final int[] startingTotals;
+    final List<JSONObject> history = new ArrayList<>();
     final String[] names;
     final List<List<Integer>> hands = new ArrayList<>();
     final List<Integer> deck = new ArrayList<>();
@@ -19,12 +21,14 @@ final class Game {
     int moveSeat = -1, moveCard = -1;
     String moveKind = "";
     int lastAttached = -1;
+    int caller = -1;
     String result = "";
     long revision;
     long turnWindow;
 
     Game(int[] totals, String[] names) {
         this.totals = totals;
+        startingTotals = totals.clone();
         this.names = names;
         for (int ignored : totals) hands.add(new ArrayList<>());
         for (int card = 0; card < 54; card++) deck.add(card);
@@ -40,14 +44,28 @@ final class Game {
     }
 
     static int score(List<Integer> hand) {
-        int[] counts = new int[16];
-        for (int card : hand) counts[rank(card)]++;
+        int[] counts = rankCounts(hand);
         int score = 0;
         for (int r = 1; r <= 13; r++) {
             if (counts[r] != 4) score += counts[r] * (r == 7 ? 25 : r);
         }
         if (counts[14] != counts[15]) score += 30;
         return score;
+    }
+
+    private static int[] rankCounts(List<Integer> hand) {
+        int[] counts = new int[16];
+        for (int card : hand) counts[rank(card)]++;
+        return counts;
+    }
+
+    private void remember(int seat, String kind, int card) {
+        try {
+            history.add(new JSONObject().put("moveSeat", seat).put("moveKind", kind).put("moveCard", card));
+            if (history.size() > 3) history.remove(0);
+        } catch (JSONException e) {
+            throw new IllegalStateException(e);
+        }
     }
 
     int next(int seat) { return (seat + 1) % hands.size(); }
@@ -94,6 +112,7 @@ final class Game {
     boolean action(int seat, String action, int card) {
         if (seat != player || phase == Phase.OVER) return false;
         Phase previousPhase = phase;
+        int remainingBefore = deck.size();
         List<Integer> hand = hands.get(player);
         switch (action) {
             case "draw":
@@ -163,7 +182,9 @@ final class Game {
             moveKind = action;
             moveCard = action.equals("draw") ? -1
                     : action.equals("place") || action.equals("discard") ? card : discarded;
+            remember(moveSeat, moveKind, moveCard);
         }
+        if (!action.equals("draw") && deck.size() < remainingBefore) remember(player, "bonusDraw", -1);
         revision++;
         return true;
     }
@@ -186,6 +207,7 @@ final class Game {
     }
 
     private void settle() {
+        caller = player;
         int[] scores = new int[hands.size()];
         for (int i = 0; i < scores.length; i++) scores[i] = score(hands.get(i));
         int loss = 0;
@@ -279,6 +301,13 @@ final class Game {
         for (int i = 0; i < hands.size(); i++) {
             JSONObject item = new JSONObject().put("count", hands.get(i).size()).put("total", totals[i]);
             if (phase == Phase.OVER || i == seat) item.put("score", score(hands.get(i)));
+            if (phase == Phase.OVER) {
+                int[] counts = rankCounts(hands.get(i));
+                JSONArray zero = new JSONArray();
+                for (int r = 1; r <= 13; r++) if (counts[r] == 4) zero.put(r);
+                if (counts[14] == 1 && counts[15] == 1) zero.put(14);
+                item.put("delta", totals[i] - startingTotals[i]).put("zero", zero);
+            }
             players.put(item);
         }
         List<Integer> sorted = new ArrayList<>(hands.get(seat));
@@ -296,6 +325,7 @@ final class Game {
                 .put("remaining", deck.size()).put("turn", player).put("phase", phase.name())
                 .put("discard", discarded).put("result", result).put("revision", revision)
                 .put("attached", lastAttached >= 0).put("placeable", placeable)
+                .put("caller", caller).put("history", new JSONArray(history))
                 .put("moveSeat", moveSeat).put("moveKind", moveKind).put("moveCard", moveCard);
     }
 }

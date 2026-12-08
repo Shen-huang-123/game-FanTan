@@ -80,6 +80,9 @@ public final class MainActivity extends Activity {
     private int count = 4, selected = -1, session, latestPlaced = -1;
     private boolean busy, disconnected, focusPlaced, immersive;
     private boolean rulesVisible;
+    private Game practice;
+    private int lesson;
+    private int practiceStep;
     private TextView turnCountdown;
     private int turnSeconds = -1;
 
@@ -134,6 +137,10 @@ public final class MainActivity extends Activity {
     }
 
     private void page() {
+        setContentView(scrollPage());
+    }
+
+    private ScrollView scrollPage() {
         if (immersive) {
             immersive = false;
             applySystemBars();
@@ -145,7 +152,7 @@ public final class MainActivity extends Activity {
         content.setOrientation(LinearLayout.VERTICAL);
         content.setPadding(dp(14), dp(12), dp(14), dp(14));
         scroll.addView(content);
-        setContentView(scroll);
+        return scroll;
     }
 
     private void applySystemBars() {
@@ -364,6 +371,7 @@ public final class MainActivity extends Activity {
     }
 
     private void showRules() {
+        practice = null;
         rulesVisible = true;
         page();
         LinearLayout bar = row(content);
@@ -372,6 +380,7 @@ public final class MainActivity extends Activity {
         title.setTypeface(Typeface.DEFAULT, Typeface.BOLD);
         title.setLayoutParams(new LinearLayout.LayoutParams(0, -2, 1));
         button(bar, "返回首页", false, this::showMenu);
+        button(content, "动手练习 · 3 关", true, () -> startPractice(0));
 
         ruleSection("开局与回合", "2～6 人使用一副含大小王的牌，每人先拿 6 张。正常回合先决定是否叫停。继续打就摸一张，然后贴牌或弃一张。");
         LinearLayout attachment = ruleSection("贴牌", "7 只能贴，不能弃。贴出手里的 7 会开启该花色的牌列，并立即交给下家。开列后可接两端的相邻点数。同一回合只能沿同花色的同一端连贴。贴过牌就不能弃牌，点「结束回合」交给下家。");
@@ -383,6 +392,100 @@ public final class MainActivity extends Activity {
         ruleSection("手牌怎么算分", "A 算 1 分，2～10 按牌面计分，7 例外，算 25 分。J、Q、K 分别算 11、12、13 分。大小王各 30 分。同点数四张合计 0 分，大小王同时在手也合计 0 分。");
         ruleSection("叫停与结算", "累计点数从 0 开始。叫停者是唯一最低分才赢。如果有人手牌分低于或等于叫停者，叫停者向这些对手每人赔 12 点。\n\n四人局叫停成功时，三位对手从高到低各赔 3、2、1 点。并列最高各赔 3 点，仅并列最低各赔 1 点。\n\n其他人数按当前版本结算。双人局对手赔 1 点。三至六人局，最高档赔对手人数，最低档赔 1 点，居中档赔 1 点加上低于该对手的对手人数。同为最高与最低时按最高档。");
         ruleSection("牌黄", "摸到最后一张牌时立即结束本局，无人获胜，累计点数不变。");
+    }
+
+    private void startPractice(int index) {
+        lesson = index;
+        practiceStep = 0;
+        practice = new Game(new int[3], new String[]{"你", "小樱", "小月"});
+        practice.deck.clear();
+        practice.deck.add(0);
+        practice.deck.add(1);
+        for (java.util.List<Integer> hand : practice.hands) hand.clear();
+        practice.phase = Game.Phase.PLAY;
+        if (index == 0) {
+            practice.hands.get(0).add(19);
+            practice.hands.get(0).add(18);
+        } else if (index == 1) {
+            practice.low[1] = practice.high[1] = 7;
+            practice.hands.get(0).add(18);
+            practice.hands.get(0).add(20);
+            practice.hands.get(0).add(21);
+        } else {
+            practice.hands.get(0).add(8);
+            practice.hands.get(1).add(21);
+            practice.hands.get(1).add(34);
+            practice.hands.get(2).add(47);
+            practice.action(0, "discard", 8);
+        }
+        showPractice("");
+    }
+
+    private void showPractice(String feedback) {
+        page();
+        button(content, "返回规则", false, this::showRules);
+        String[] titles = {"用 7 开列", "同方向连贴", "顶牌与补摸"};
+        String hint;
+        if (lesson == 0) hint = practiceStep == 0 ? "选一张牌开启红桃牌列。" : "红桃 7 已开列，回合立即交给下家。";
+        else if (lesson == 1) {
+            switch (practiceStep) {
+                case 0: hint = "桌上已有红桃 7。先往大的一端贴红桃 8。"; break;
+                case 1: hint = "继续沿同一端贴牌。试试红桃 6 和红桃 9。"; break;
+                case 2: hint = "连贴完成。贴过牌后可以直接结束回合。"; break;
+                default: hint = "红桃 8 和 9 已连贴，回合交给下家。";
+            }
+        } else {
+            switch (practiceStep) {
+                case 0: hint = "你弃了黑桃 9。以小樱的身份，用两张 9 顶牌。"; break;
+                case 1: hint = "现在切到小月。她手里有第四张 9，会由谁补摸？选一个动作看看。"; break;
+                default: hint = feedback;
+            }
+        }
+        LinearLayout section = ruleSection("练习 " + (lesson + 1) + " / 3 · " + titles[lesson], hint);
+        boolean complete = practiceStep >= (lesson == 0 ? 1 : lesson == 1 ? 3 : 2);
+        if (lesson < 2) {
+            LinearLayout board = row(section);
+            for (int r = practice.low[1]; r > 0 && r <= practice.high[1]; r++) {
+                card(board, 12 + r, false, false, true);
+            }
+            if (!complete) {
+                LinearLayout choices = row(section);
+                for (int id : practice.hands.get(0)) {
+                    card(choices, id, true, false, false);
+                    View tile = choices.getChildAt(choices.getChildCount() - 1);
+                    tile.setOnClickListener(v -> practiceMove("place", id));
+                }
+                if (practiceStep == 2) button(section, "结束回合", true, () -> practiceMove("finish", -1));
+            }
+        } else if (!complete) {
+            LinearLayout cards = row(section);
+            card(cards, practice.discarded, true, false, true);
+            for (int id : practice.hands.get(practice.player)) card(cards, id, true, false, false);
+            if (practiceStep == 0) button(section, "两张顶牌", true, () -> practiceMove("pair", -1));
+            else {
+                button(section, "出第四张", true, () -> practiceMove("fourth", -1));
+                button(section, "跳过", false, () -> practiceMove("pass", -1));
+            }
+        }
+        if (!feedback.isEmpty() && !complete) label(section, feedback, 15, GOLD);
+        if (complete) {
+            button(section, "再练一次", false, () -> startPractice(lesson));
+            if (lesson < 2) button(section, "下一关", true, () -> startPractice(lesson + 1));
+        }
+    }
+
+    private void practiceMove(String action, int card) {
+        if (lesson == 1 && practiceStep == 0 && card != 20) {
+            showPractice("这关先往大的一端贴红桃 8。");
+            return;
+        }
+        if (!practice.action(practice.player, action, card)) {
+            showPractice(lesson == 0 ? "先用红桃 7 开列。" : "同一回合只能沿刚才的方向继续贴牌。");
+            return;
+        }
+        practiceStep++;
+        showPractice(lesson == 2 && practiceStep == 2
+                ? practice.names[practice.player] + " 补摸了一张牌。可以再练一次，试试另一个选项。" : "");
     }
 
     private LinearLayout ruleSection(String title, String copy) {
@@ -783,7 +886,16 @@ public final class MainActivity extends Activity {
         int boardX = boardScroll == null ? -1 : boardScroll.getScrollX();
         int handX = handScroll == null ? 0 : handScroll.getScrollX();
         int seatsX = seatsScroll == null ? 0 : seatsScroll.getScrollX();
-        page();
+        ScrollView table = scrollPage();
+        LinearLayout screen = new LinearLayout(this);
+        screen.setOrientation(LinearLayout.VERTICAL);
+        screen.setBackgroundColor(TABLE);
+        screen.addView(table, new LinearLayout.LayoutParams(-1, 0, 1));
+        LinearLayout controls = new LinearLayout(this);
+        controls.setOrientation(LinearLayout.VERTICAL);
+        controls.setPadding(dp(14), 0, dp(14), dp(6));
+        screen.addView(controls, new LinearLayout.LayoutParams(-1, -2));
+        setContentView(screen);
         LinearLayout title = row(content);
         title.setGravity(Gravity.CENTER_VERTICAL);
         TextView tableTitle = label(title, "贴7", 25, GOLD);
@@ -798,19 +910,15 @@ public final class MainActivity extends Activity {
         counters.setGravity(Gravity.CENTER_VERTICAL);
         stat(counters, "第 " + state.optInt("round") + " 局");
         stat(counters, "牌堆 " + state.optInt("remaining"));
-        turnCountdown = label(counters, "", 14, GOLD);
-        turnCountdown.setGravity(Gravity.END | Gravity.CENTER_VERTICAL);
-        turnCountdown.setLayoutParams(new LinearLayout.LayoutParams(0, -2, 1));
-        updateTurnCountdown();
         renderSeats(seat, turn, phase);
         renderBoard();
 
-        showRecentMove();
+        if (!phase.equals("OVER")) showRecentMove(controls);
 
-        label(content, "你的手牌", 15, GOLD);
+        label(controls, "你的手牌", 15, GOLD);
         JSONArray hand = state.optJSONArray("hand");
         JSONArray legal = state.optJSONArray("placeable");
-        handScroll = scroller(content);
+        handScroll = scroller(controls);
         LinearLayout handRow = new LinearLayout(this);
         handRow.setPadding(dp(1), dp(4), dp(1), dp(4));
         handScroll.addView(handRow);
@@ -821,22 +929,24 @@ public final class MainActivity extends Activity {
         }
 
         if (phase.equals("OVER")) {
-            label(content, state.optString("result"), 20, INK);
-            readyControls(false);
+            showSettlement();
+            readyControls(controls, false);
+            table.post(() -> table.fullScroll(View.FOCUS_DOWN));
         } else if (seat == turn && !disconnected) {
-            actions(phase);
+            actions(controls, phase);
         } else {
             String next = state.optJSONArray("members").optJSONObject(turn).optString("name");
-            label(content, "等待 " + next, 16, MUTED);
+            label(controls, "等待 " + next, 16, MUTED);
         }
 
         if (boardX < 0) {
             HorizontalScrollView scroll = boardScroll;
             scroll.post(() -> scroll.scrollTo((13 * dp(29) - scroll.getWidth()) / 2, 0));
         } else restoreScroll(boardScroll, boardX);
-        if (focusPlaced) {
+        int destination = legal != null && containsCard(legal, selected) ? selected : -1;
+        if (focusPlaced || destination >= 0) {
             HorizontalScrollView scroll = boardScroll;
-            int cardStart = (latestPlaced % 13) * dp(29);
+            int cardStart = ((destination >= 0 ? destination : latestPlaced) % 13) * dp(29);
             scroll.post(() -> {
                 int x = scroll.getScrollX();
                 if (cardStart < x) scroll.scrollTo(cardStart, 0);
@@ -847,7 +957,7 @@ public final class MainActivity extends Activity {
             focusPlaced = false;
         }
         restoreScroll(handScroll, handX);
-        restoreScroll(seatsScroll, seatsX);
+        if (phase.equals("OVER")) restoreScroll(seatsScroll, seatsX);
     }
 
     private void updateTurnCountdown() {
@@ -856,33 +966,70 @@ public final class MainActivity extends Activity {
         turnCountdown.setTextColor(turnSeconds >= 0 && turnSeconds <= 10 ? 0xffffa69d : GOLD);
     }
 
-    private void showRecentMove() {
-        int actor = state.optInt("moveSeat", -1);
-        if (actor < 0) {
-            int discard = state.optInt("discard", -1);
-            if (discard >= 0) label(content, "最近弃牌  " + cardName(discard), 14, MUTED);
-            return;
-        }
+    private void showRecentMove(LinearLayout controls) {
+        LinearLayout section = row(controls);
+        section.setGravity(Gravity.CENTER_VERTICAL);
+        section.setPadding(dp(8), dp(4), dp(8), dp(4));
+        section.setBackground(panel(0xff233c32, 0xff15261f, GOLD_DIM, 8));
+        LinearLayout discardSlot = new LinearLayout(this);
+        discardSlot.setOrientation(LinearLayout.VERTICAL);
+        discardSlot.setGravity(Gravity.CENTER_HORIZONTAL);
+        section.addView(discardSlot, new LinearLayout.LayoutParams(dp(72), -2));
+        label(discardSlot, "最近弃牌", 12, GOLD);
+        int discard = state.optInt("discard", -1);
+        if (discard >= 0) card(discardSlot, discard, false, false, true);
+        else label(discardSlot, "—", 18, MUTED);
+        LinearLayout log = new LinearLayout(this);
+        log.setOrientation(LinearLayout.VERTICAL);
+        section.addView(log, new LinearLayout.LayoutParams(0, -2, 1));
+        label(log, "最近动作", 12, GOLD);
+        JSONArray history = state.optJSONArray("history");
+        if (history == null) addMoveLine(log, state);
+        else if (history.length() == 0) label(log, "等候首个动作", 12, MUTED);
+        else for (int i = history.length() - 1; i >= 0; i--) addMoveLine(log, history.optJSONObject(i));
+    }
+
+    private void addMoveLine(LinearLayout log, JSONObject move) {
+        int actor = move.optInt("moveSeat", -1);
+        if (actor < 0) return;
         String name = state.optJSONArray("members").optJSONObject(actor).optString("name");
         String verb;
-        switch (state.optString("moveKind")) {
+        switch (move.optString("moveKind")) {
             case "draw": verb = "摸了一张牌"; break;
+            case "bonusDraw": verb = "补摸了一张牌"; break;
             case "place": verb = "贴出"; break;
             case "discard": verb = "弃出"; break;
             case "pair": verb = "两张顶牌"; break;
             case "fourth": verb = "第四张顶牌"; break;
             default: return;
         }
-        LinearLayout moveLine = row(content);
-        moveLine.setGravity(Gravity.CENTER_VERTICAL);
-        moveLine.setPadding(dp(8), 0, dp(8), 0);
-        moveLine.setBackground(panel(0xff233c32, 0xff15261f, GOLD_DIM, 8));
-        TextView caption = label(moveLine, name + " · " + verb, 14, INK);
+        int played = move.optInt("moveCard", -1);
+        TextView caption = label(log, name + " · " + verb + (played >= 0 ? " " + cardName(played) : ""), 12, INK);
+        caption.setPadding(0, 0, 0, 0);
         caption.setSingleLine(true);
-        caption.setEllipsize(TextUtils.TruncateAt.END);
-        caption.setLayoutParams(new LinearLayout.LayoutParams(0, -2, 1));
-        int played = state.optInt("moveCard", -1);
-        if (played >= 0) card(moveLine, played, false, false, true);
+        caption.setEllipsize(TextUtils.TruncateAt.START);
+    }
+
+    private void showSettlement() {
+        LinearLayout section = ruleSection("本局结算", state.optString("result"));
+        JSONArray players = state.optJSONArray("players");
+        JSONArray members = state.optJSONArray("members");
+        int caller = state.optInt("caller", -1);
+        for (int i = 0; i < players.length(); i++) {
+            JSONObject player = players.optJSONObject(i);
+            String name = members.optJSONObject(i).optString("name");
+            int delta = player.optInt("delta");
+            String change = player.has("delta") ? " · 本局 " + (delta > 0 ? "+" : "") + delta + " 点" : "";
+            label(section, name + (i == caller ? "（叫停）" : "") + " · 手牌 "
+                    + player.optInt("score") + " 分" + change, 15, INK);
+            JSONArray zero = player.optJSONArray("zero");
+            if (zero == null) continue;
+            String[] ranks = {"", "A", "2", "3", "4", "5", "6", "7", "8", "9", "10", "J", "Q", "K"};
+            for (int j = 0; j < zero.length(); j++) {
+                int rank = zero.optInt(j);
+                label(section, (rank == 14 ? "大小王" : "四张 " + ranks[rank]) + " · 合计 0 分", 13, GOLD);
+            }
+        }
     }
 
     private void showReadyRoom() {
@@ -995,10 +1142,6 @@ public final class MainActivity extends Activity {
         }
     }
 
-    private void readyControls(boolean firstRound) {
-        readyControls(content, firstRound);
-    }
-
     private void readyControls(LinearLayout parent, boolean firstRound) {
         if (disconnected) return;
         int seat = state.optInt("seat");
@@ -1062,6 +1205,20 @@ public final class MainActivity extends Activity {
             String status = phase.equals("OVER") ? member.optBoolean("ready") ? " · 已准备" : " · 未准备" : "";
             label(badge, details + status, 10, MUTED).setGravity(Gravity.CENTER);
             label(badge, "累计 " + player.optInt("total"), 11, active ? GOLD : MUTED).setGravity(Gravity.CENTER);
+            TextView time = label(badge, "", 11, GOLD);
+            time.setGravity(Gravity.CENTER);
+            if (active) {
+                turnCountdown = time;
+                updateTurnCountdown();
+                HorizontalScrollView scroll = seatsScroll;
+                scroll.post(() -> {
+                    int left = badge.getLeft();
+                    int right = badge.getRight();
+                    int x = scroll.getScrollX();
+                    if (left < x) scroll.scrollTo(left, 0);
+                    else if (right > x + scroll.getWidth()) scroll.scrollTo(right - scroll.getWidth(), 0);
+                });
+            }
         }
     }
 
@@ -1078,6 +1235,7 @@ public final class MainActivity extends Activity {
         lanes.setOrientation(LinearLayout.VERTICAL);
         boardScroll.addView(lanes);
         JSONArray board = state.optJSONArray("board");
+        JSONArray legal = disconnected ? null : state.optJSONArray("placeable");
         for (int suit = 0; suit < 4; suit++) {
             JSONArray cards = board.optJSONArray(suit);
             TextView marker = label(marks, SUITS[suit], 19, suit % 2 == 1 ? 0xffffa290 : GOLD);
@@ -1094,21 +1252,37 @@ public final class MainActivity extends Activity {
                     TextView slot = label(line, rank == 6 ? "7" : "·", 12, rank == 6 ? GOLD : 0xff74957f);
                     slot.setGravity(Gravity.CENTER);
                     slot.setLayoutParams(new LinearLayout.LayoutParams(dp(29), dp(36)));
-                    if (rank == 6) slot.setBackground(panel(0xff235546, 0xff12382c, GOLD_DIM, 4));
+                    if (legal != null && containsCard(legal, id) && (selected < 0 || selected == id)) {
+                        slot.setText(cardName(id).substring(1));
+                        slot.setTextColor(INK);
+                        slot.setBackground(panel(0xff78602e, 0xff45361e, GOLD, 4));
+                    } else if (rank == 6) slot.setBackground(panel(0xff235546, 0xff12382c, GOLD_DIM, 4));
                 }
             }
         }
     }
 
-    private void actions(String phase) {
-        LinearLayout line = row(content);
+    private void actions(LinearLayout controls, String phase) {
+        String hint;
+        switch (phase) {
+            case "READY": hint = "轮到你 · 摸牌，或在摸牌前叫停"; break;
+            case "PLAY":
+                hint = state.optBoolean("attached") ? "沿同一端连贴，或结束回合"
+                        : selected >= 0 && Game.rank(selected) == 7 && !containsCard(state.optJSONArray("placeable"), selected)
+                        ? "7 只能贴。请另选一张牌" : "选一张牌贴到桌上，或弃出";
+                break;
+            case "PAIR": hint = "可以用两张同点数牌顶牌，也可以跳过"; break;
+            case "FOURTH": hint = "出第四张同点数牌，改由两张顶牌的玩家补摸"; break;
+            default: return;
+        }
+        label(controls, hint, 14, GOLD);
+        LinearLayout line = row(controls);
         switch (phase) {
             case "READY":
                 button(line, "摸牌", true, () -> move("draw"));
                 button(line, "叫停", false, () -> move("stop"));
                 break;
             case "PLAY":
-                if (selected < 0 && !state.optBoolean("attached")) label(line, "选一张手牌", 15, MUTED);
                 if (selected >= 0) {
                     if (containsCard(state.optJSONArray("placeable"), selected)) button(line, "贴牌", true, () -> move("place"));
                     if (!state.optBoolean("attached") && Game.canDiscard(selected)) {
@@ -1166,6 +1340,7 @@ public final class MainActivity extends Activity {
 
     @Override public void onBackPressed() {
         if (room != null || host != null) leave();
+        else if (practice != null) showRules();
         else if (rulesVisible) showMenu();
         else super.onBackPressed();
     }
