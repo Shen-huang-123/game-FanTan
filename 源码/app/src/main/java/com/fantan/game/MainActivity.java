@@ -14,6 +14,7 @@ import android.os.Bundle;
 import android.os.Build;
 import android.os.Handler;
 import android.os.Looper;
+import android.os.SystemClock;
 import android.net.Uri;
 import android.provider.MediaStore;
 import android.graphics.Color;
@@ -81,6 +82,8 @@ public final class MainActivity extends Activity {
     private long pendingRevision;
     private int count = 4, selected = -1, session, latestPlaced = -1;
     private boolean animatePlacement;
+    private JSONObject claimEffect;
+    private long claimStartedAt;
     private boolean busy, disconnected, immersive;
     private boolean rulesVisible;
     private Game practice;
@@ -479,6 +482,7 @@ public final class MainActivity extends Activity {
     }
 
     private void practiceMove(String action, int card) {
+        int actor = practice.player;
         if (!practice.action(practice.player, action, card)) {
             showPractice(lesson == 0 ? "先用红桃 7 开列。" : "现在可以接红桃 6 或红桃 8。");
             return;
@@ -486,6 +490,9 @@ public final class MainActivity extends Activity {
         practiceStep++;
         showPractice(lesson == 2 && practiceStep == 2
                 ? practice.names[practice.player] + " 补摸了一张牌。可以再练一次，试试另一个选项。" : "");
+        if (action.equals("pair") || action.equals("fourth")) {
+            showClaimEffect(practice.names[actor], action, practice.discarded, SystemClock.uptimeMillis());
+        }
     }
 
     private LinearLayout ruleSection(String title, String copy) {
@@ -856,14 +863,27 @@ public final class MainActivity extends Activity {
                 || state.optInt("undoRemaining") != update.optInt("undoRemaining"));
         if (newUndoResult) toast(undoResult);
         if (state == null || state.optInt("round") != update.optInt("round")) {
+            claimEffect = null;
             latestPlaced = -1;
             animatePlacement = false;
             handScroll = null;
         } else if (newUndoResult && undoResult.equals("全票通过，已回档")) {
+            claimEffect = null;
             latestPlaced = -1;
             animatePlacement = false;
             selected = -1;
         } else if (update.has("board") && state.has("board")) {
+            JSONArray history = update.optJSONArray("history");
+            if (history != null) for (int i = history.length() - 1; i >= 0; i--) {
+                JSONObject event = history.optJSONObject(i);
+                if (event.optLong("moveRevision", -1) <= state.optLong("revision", -1)) break;
+                String kind = event.optString("moveKind");
+                if (kind.equals("pair") || kind.equals("fourth")) {
+                    claimEffect = event;
+                    claimStartedAt = SystemClock.uptimeMillis();
+                    break;
+                }
+            }
             JSONArray previous = state.optJSONArray("board"), next = update.optJSONArray("board");
             for (int suit = 0; suit < 4; suit++) {
                 JSONArray before = previous.optJSONArray(suit), after = next.optJSONArray(suit);
@@ -1040,6 +1060,48 @@ public final class MainActivity extends Activity {
         }
 
         restoreScroll(handScroll, handX);
+        if (claimEffect != null) {
+            String actor = state.optJSONArray("members").optJSONObject(claimEffect.optInt("moveSeat")).optString("name");
+            showClaimEffect(actor, claimEffect.optString("moveKind"), claimEffect.optInt("moveCard"), claimStartedAt);
+        }
+    }
+
+    private void showClaimEffect(String actor, String kind, int card, long startedAt) {
+        long elapsed = SystemClock.uptimeMillis() - startedAt;
+        long remaining = 1500 - elapsed;
+        if (remaining <= 0) return;
+        boolean fourth = kind.equals("fourth");
+        FrameLayout root = findViewById(android.R.id.content);
+        FrameLayout banner = new FrameLayout(this);
+        banner.setBackground(LobbyArt.claimBurst(getResources().getDisplayMetrics().density, fourth));
+        FrameLayout.LayoutParams placement = new FrameLayout.LayoutParams(dp(230), dp(104), Gravity.CENTER);
+        root.addView(banner, placement);
+        LinearLayout copy = new LinearLayout(this);
+        copy.setOrientation(LinearLayout.VERTICAL);
+        copy.setGravity(Gravity.CENTER);
+        copy.setPadding(dp(21), 0, dp(21), 0);
+        banner.addView(copy, new FrameLayout.LayoutParams(-1, -1));
+        TextView headline = label(copy, fourth ? "第四张顶牌" : "两张顶牌", 23,
+                fourth ? 0xffffc6e9 : 0xffffe0a6);
+        headline.setTypeface(Typeface.create("serif", Typeface.BOLD));
+        headline.setGravity(Gravity.CENTER);
+        headline.setShadowLayer(dp(3), 0, dp(1), 0xff170c16);
+        TextView detail = label(copy, actor + "  ·  " + cardName(card), 14, INK);
+        detail.setPadding(0, 0, 0, 0);
+        detail.setGravity(Gravity.CENTER);
+        detail.setSingleLine(true);
+        detail.setEllipsize(TextUtils.TruncateAt.END);
+        if (LobbyMotion.animationsEnabled(this)) {
+            if (elapsed < 150) {
+                banner.setScaleX(.84f);
+                banner.setScaleY(.84f);
+                banner.setAlpha(.4f);
+                banner.animate().scaleX(1f).scaleY(1f).alpha(1f).setDuration(150).start();
+            }
+            banner.postDelayed(() -> banner.animate().alpha(0).setDuration(Math.min(220, remaining)).start(),
+                    Math.max(0, remaining - 220));
+        }
+        banner.postDelayed(() -> root.removeView(banner), remaining);
     }
 
     private void showUndoVote(LinearLayout controls, int seat) {

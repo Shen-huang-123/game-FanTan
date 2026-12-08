@@ -82,7 +82,8 @@ final class Game {
 
     private void remember(int seat, String kind, int card) {
         try {
-            history.add(new JSONObject().put("moveSeat", seat).put("moveKind", kind).put("moveCard", card));
+            history.add(new JSONObject().put("moveSeat", seat).put("moveKind", kind).put("moveCard", card)
+                    .put("moveRevision", revision + 1));
             if (history.size() > 3) history.remove(0);
         } catch (JSONException e) {
             throw new IllegalStateException(e);

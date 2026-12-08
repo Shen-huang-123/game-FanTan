@@ -192,6 +192,31 @@ final class LobbyArt {
         });
     }
 
+    static Drawable claimBurst(float density, boolean fourth) {
+        return drawn(density, (canvas, paint, width, height) -> {
+            float x = width / 2, y = height / 2;
+            int light = fourth ? 0xffee9fdb : 0xffffc679;
+            fill(paint, new RadialGradient(x, y, width / 2,
+                    new int[]{light, light & 0x00ffffff}, null, Shader.TileMode.CLAMP));
+            paint.setAlpha(115);
+            canvas.drawOval(0, 0, width, height, paint);
+            for (int i = 0; i < 8; i++) {
+                double angle = Math.PI * i / 4;
+                float sparkX = x + (float) Math.cos(angle) * (width / 2 - 9);
+                float sparkY = y + (float) Math.sin(angle) * (height / 2 - 9);
+                diamond(canvas, paint, sparkX, sparkY, i % 2 == 0 ? 4 : 2.5f, light);
+            }
+            Path plaque = ornamentalBezel(new RectF(18, 17, width - 18, height - 17), 15);
+            fill(paint, fourth ? vertical(height, 0xff673b60, 0xff3d1b38, 0xff211120)
+                    : vertical(height, 0xff89522c, 0xff5b281a, 0xff2f1712));
+            canvas.drawPath(plaque, paint);
+            stroke(paint, vertical(height, 0xfffff1ce, light, 0xff8e6847), 1.6f);
+            canvas.drawPath(plaque, paint);
+            stroke(paint, vertical(height, 0xafffecbc, 0x386a383d), .6f);
+            canvas.drawPath(ornamentalBezel(new RectF(22, 21, width - 22, height - 21), 13), paint);
+        });
+    }
+
     static Drawable heading(float density) {
         return drawn(density, (canvas, paint, width, height) -> {
             float center = width / 2, y = height / 2;
