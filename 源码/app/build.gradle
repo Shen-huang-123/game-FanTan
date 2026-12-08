@@ -6,8 +6,8 @@ android {
         applicationId 'com.fantan.game'
         minSdk 23
         targetSdk 32
-        versionCode 29
-        versionName '0.3.23'
+        versionCode 30
+        versionName '0.3.24'
     }
     compileOptions {
         sourceCompatibility JavaVersion.VERSION_17

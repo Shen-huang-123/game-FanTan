@@ -20,7 +20,6 @@ final class Game {
     int player, discarded = -1, original, pair, passes;
     int moveSeat = -1, moveCard = -1;
     String moveKind = "";
-    int lastAttached = -1;
     int caller = -1;
     String result = "";
     long revision;
@@ -55,7 +54,6 @@ final class Game {
         moveSeat = source.moveSeat;
         moveCard = source.moveCard;
         moveKind = source.moveKind;
-        lastAttached = source.lastAttached;
         revision = source.revision;
         turnWindow = source.turnWindow;
     }
@@ -97,7 +95,6 @@ final class Game {
 
     private void draw() {
         hands.get(player).add(take());
-        lastAttached = -1;
         phase = deck.isEmpty() ? Phase.OVER : Phase.PLAY;
         if (phase == Phase.OVER) result = "牌黄了 · 累计点数不变";
     }
@@ -105,10 +102,6 @@ final class Game {
     boolean canPlace(int card) {
         if (card < 0 || card >= 52) return false;
         int suit = card / 13, r = rank(card);
-        if (lastAttached >= 0) {
-            int step = rank(lastAttached) > 7 ? 1 : -1;
-            return suit == lastAttached / 13 && card == lastAttached + step;
-        }
         if (r == 7) return low[suit] == 0;
         return low[suit] != 0 && (r == low[suit] - 1 || r == high[suit] + 1);
     }
@@ -152,25 +145,20 @@ final class Game {
                 hand.remove(Integer.valueOf(card));
                 if (r == 7) {
                     low[suit] = high[suit] = 7;
-                    readyAfter(seat);
                 } else {
                     low[suit] = Math.min(low[suit], r);
                     high[suit] = Math.max(high[suit], r);
-                    lastAttached = card;
                 }
+                readyAfter(seat);
                 break;
             case "discard":
-                if (phase != Phase.PLAY || lastAttached >= 0 || !canDiscard(card)
+                if (phase != Phase.PLAY || !canDiscard(card)
                         || !hand.remove(Integer.valueOf(card))) return false;
                 discarded = card;
                 original = player;
                 player = next(player);
                 phase = Phase.PAIR;
                 passes = 0;
-                break;
-            case "finish":
-                if (phase != Phase.PLAY || lastAttached < 0) return false;
-                readyAfter(seat);
                 break;
             case "pass":
                 if (phase == Phase.PAIR) {
@@ -274,10 +262,6 @@ final class Game {
         }
         if (phase == Phase.READY) action(seat, "draw", -1);
         if (phase != Phase.PLAY) return;
-        if (lastAttached >= 0) {
-            action(seat, "finish", -1);
-            return;
-        }
         List<Integer> hand = hands.get(seat);
         for (int card : hand) {
             if (canDiscard(card)) {
@@ -299,7 +283,7 @@ final class Game {
                 int bestScore = Integer.MAX_VALUE;
                 for (int card : new ArrayList<>(hand)) {
                     if (action(player, "place", card)) return;
-                    if (lastAttached >= 0 || !canDiscard(card)) continue;
+                    if (!canDiscard(card)) continue;
                     List<Integer> remainder = new ArrayList<>(hand);
                     remainder.remove(Integer.valueOf(card));
                     int candidate = score(remainder);
@@ -308,8 +292,7 @@ final class Game {
                         bestScore = candidate;
                     }
                 }
-                if (lastAttached >= 0) action(player, "finish", -1);
-                else if (best != null) action(player, "discard", best);
+                if (best != null) action(player, "discard", best);
                 break;
             case PAIR: action(player, "pair", -1); break;
             case FOURTH: action(player, "fourth", -1); break;
@@ -347,7 +330,7 @@ final class Game {
         return state.put("players", players).put("hand", hand).put("board", board)
                 .put("remaining", deck.size()).put("turn", player).put("phase", phase.name())
                 .put("discard", discarded).put("result", result).put("revision", revision)
-                .put("attached", lastAttached >= 0).put("placeable", placeable)
+                .put("placeable", placeable)
                 .put("caller", caller).put("history", new JSONArray(history))
                 .put("moveSeat", moveSeat).put("moveKind", moveKind).put("moveCard", moveCard);
     }

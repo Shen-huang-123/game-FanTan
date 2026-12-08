@@ -392,11 +392,11 @@ public final class MainActivity extends Activity {
         button(content, "动手练习 · 3 关", true, () -> startPractice(0));
 
         ruleSection("开局与回合", "2～6 人使用一副含大小王的牌，每人先拿 6 张。正常回合先决定是否叫停。继续打就摸一张，然后贴牌或弃一张。");
-        LinearLayout attachment = ruleSection("贴牌", "7 只能贴，不能弃。贴出手里的 7 会开启该花色的牌列，并立即交给下家。开列后可接两端的相邻点数。同一回合只能沿同花色的同一端连贴。贴过牌就不能弃牌，点「结束回合」交给下家。");
+        LinearLayout attachment = ruleSection("贴牌", "7 只能贴，不能弃。贴出手里的 7 会开启该花色的牌列。开列后可接任一端的同花色相邻点数。每回合贴一张，贴出后立即交给下家。");
         LinearLayout example = row(attachment);
         example.setGravity(Gravity.CENTER_VERTICAL);
         for (int id = 19; id <= 22; id++) card(example, id, false, false, id == 22);
-        label(attachment, "例如贴过 ♥8、♥9 后，只能接 ♥10。", 13, MUTED);
+        label(attachment, "桌上有 ♥7～♥10 时，下一位可以接 ♥6 或 ♥J。", 13, MUTED);
         ruleSection("顶牌与补摸", "A 弃一张 9 后，B 可用两张同点数牌顶 A。没有第四张时 A 补摸，有人出第四张则改由 B 补摸。顶牌用掉的牌都离手。补摸时不能叫停，仍可贴牌或弃牌。新弃出的牌还能再被顶，无人再顶就交给下家。");
         ruleSection("手牌怎么算分", "A 算 1 分，2～10 按牌面计分，7 例外，算 25 分。J、Q、K 分别算 11、12、13 分。大小王各 30 分。同点数四张合计 0 分，大小王同时在手也合计 0 分。");
         ruleSection("叫停与结算", "累计点数从 0 开始。叫停者是唯一最低分才赢。如果有人手牌分低于或等于叫停者，叫停者向这些对手每人赔 12 点。\n\n四人局叫停成功时，三位对手从高到低各赔 3、2、1 点。并列最高各赔 3 点，仅并列最低各赔 1 点。\n\n其他人数按当前版本结算。双人局对手赔 1 点。三至六人局，最高档赔对手人数，最低档赔 1 点，居中档赔 1 点加上低于该对手的对手人数。同为最高与最低时按最高档。");
@@ -433,16 +433,12 @@ public final class MainActivity extends Activity {
     private void showPractice(String feedback) {
         page();
         button(content, "返回规则", false, this::showRules);
-        String[] titles = {"用 7 开列", "同方向连贴", "顶牌与补摸"};
+        String[] titles = {"用 7 开列", "贴牌后交给下家", "顶牌与补摸"};
         String hint;
         if (lesson == 0) hint = practiceStep == 0 ? "选一张牌开启红桃牌列。" : "红桃 7 已开列，回合立即交给下家。";
         else if (lesson == 1) {
-            switch (practiceStep) {
-                case 0: hint = "桌上已有红桃 7。先往大的一端贴红桃 8。"; break;
-                case 1: hint = "继续沿同一端贴牌。试试红桃 6 和红桃 9。"; break;
-                case 2: hint = "连贴完成。贴过牌后可以直接结束回合。"; break;
-                default: hint = "红桃 8 和 9 已连贴，回合交给下家。";
-            }
+            hint = practiceStep == 0 ? "桌上已有红桃 7。选一张同花色的相邻牌贴上。"
+                    : "贴牌成功，回合已交给小樱。手里剩下的牌留到后面的回合。";
         } else {
             switch (practiceStep) {
                 case 0: hint = "你弃了黑桃 9。以小樱的身份，用两张 9 顶牌。"; break;
@@ -451,7 +447,7 @@ public final class MainActivity extends Activity {
             }
         }
         LinearLayout section = ruleSection("练习 " + (lesson + 1) + " / 3 · " + titles[lesson], hint);
-        boolean complete = practiceStep >= (lesson == 0 ? 1 : lesson == 1 ? 3 : 2);
+        boolean complete = practiceStep >= (lesson < 2 ? 1 : 2);
         if (lesson < 2) {
             LinearLayout board = row(section);
             for (int r = practice.low[1]; r > 0 && r <= practice.high[1]; r++) {
@@ -464,7 +460,6 @@ public final class MainActivity extends Activity {
                     View tile = choices.getChildAt(choices.getChildCount() - 1);
                     tile.setOnClickListener(v -> practiceMove("place", id));
                 }
-                if (practiceStep == 2) button(section, "结束回合", true, () -> practiceMove("finish", -1));
             }
         } else if (!complete) {
             LinearLayout cards = row(section);
@@ -484,12 +479,8 @@ public final class MainActivity extends Activity {
     }
 
     private void practiceMove(String action, int card) {
-        if (lesson == 1 && practiceStep == 0 && card != 20) {
-            showPractice("这关先往大的一端贴红桃 8。");
-            return;
-        }
         if (!practice.action(practice.player, action, card)) {
-            showPractice(lesson == 0 ? "先用红桃 7 开列。" : "同一回合只能沿刚才的方向继续贴牌。");
+            showPractice(lesson == 0 ? "先用红桃 7 开列。" : "现在可以接红桃 6 或红桃 8。");
             return;
         }
         practiceStep++;
@@ -1434,9 +1425,8 @@ public final class MainActivity extends Activity {
         switch (phase) {
             case "READY": hint = "轮到你 · 摸牌，或在摸牌前叫停"; break;
             case "PLAY":
-                hint = state.optBoolean("attached") ? "沿同一端连贴，或结束回合"
-                        : selected >= 0 && Game.rank(selected) == 7 && !containsCard(state.optJSONArray("placeable"), selected)
-                        ? "7 只能贴。请另选一张牌" : "选一张牌贴到桌上，或弃出";
+                hint = selected >= 0 && Game.rank(selected) == 7 && !containsCard(state.optJSONArray("placeable"), selected)
+                        ? "7 只能贴。请另选一张牌" : "贴一张或弃一张 · 贴牌后立即交给下家";
                 break;
             case "PAIR": hint = "可以用两张同点数牌顶牌，也可以跳过"; break;
             case "FOURTH": hint = "出第四张同点数牌，改由两张顶牌的玩家补摸"; break;
@@ -1454,11 +1444,10 @@ public final class MainActivity extends Activity {
             case "PLAY":
                 if (selected >= 0) {
                     if (containsCard(state.optJSONArray("placeable"), selected)) matchAction(line, "贴牌", true, () -> move("place"));
-                    if (!state.optBoolean("attached") && Game.canDiscard(selected)) {
+                    if (Game.canDiscard(selected)) {
                         matchAction(line, "弃牌", false, () -> move("discard"));
                     }
                 }
-                if (state.optBoolean("attached")) matchAction(line, "结束回合", false, () -> move("finish"));
                 break;
             case "PAIR":
             case "FOURTH":
