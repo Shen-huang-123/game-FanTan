@@ -37,6 +37,29 @@ final class Game {
         phase = Phase.READY;
     }
 
+    Game(Game source) {
+        totals = source.totals;
+        startingTotals = source.startingTotals;
+        names = source.names;
+        for (List<Integer> hand : source.hands) hands.add(new ArrayList<>(hand));
+        deck.addAll(source.deck);
+        history.addAll(source.history);
+        System.arraycopy(source.low, 0, low, 0, low.length);
+        System.arraycopy(source.high, 0, high, 0, high.length);
+        phase = source.phase;
+        player = source.player;
+        discarded = source.discarded;
+        original = source.original;
+        pair = source.pair;
+        passes = source.passes;
+        moveSeat = source.moveSeat;
+        moveCard = source.moveCard;
+        moveKind = source.moveKind;
+        lastAttached = source.lastAttached;
+        revision = source.revision;
+        turnWindow = source.turnWindow;
+    }
+
     static int rank(int card) { return card >= 52 ? 14 + card - 52 : card % 13 + 1; }
 
     static boolean canDiscard(int card) {

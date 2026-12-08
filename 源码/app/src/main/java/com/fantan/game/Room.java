@@ -18,7 +18,9 @@ import org.json.JSONObject;
 
 final class Room implements AutoCloseable {
     static final int PORT = 42707;
-    static final int PROTOCOL = 8;
+    static final int PROTOCOL = 9;
+    private static final int UNDO_LIMIT = 3;
+    private static final long VOTE_LIMIT_MS = 20_000;
     private static final long TURN_LIMIT_MS = 60_000;
     private long timedWindow = -1, turnDueAt;
     private static final long COMPUTER_STEP_MS = 1050;
@@ -34,6 +36,11 @@ final class Room implements AutoCloseable {
     private final int[] avatars;
     private final boolean[] ready;
     private final boolean[] delegated;
+    private final Game[] undoPoints;
+    private final boolean[] votes;
+    private int undoRequests, undoRequester = -1;
+    private long voteDueAt;
+    private String undoResult = "";
     private final int[] totals;
     private final boolean online;
     private ServerSocket listener;
@@ -50,6 +57,8 @@ final class Room implements AutoCloseable {
         avatars = new int[count];
         ready = new boolean[count];
         delegated = new boolean[count];
+        undoPoints = new Game[count];
+        votes = new boolean[count];
         tokens[0] = UUID.randomUUID().toString();
         if (online) {
             listener = new ServerSocket();
@@ -86,6 +95,10 @@ final class Room implements AutoCloseable {
         round++;
         Arrays.fill(ready, false);
         Arrays.fill(delegated, false);
+        Arrays.fill(undoPoints, null);
+        undoRequests = 0;
+        undoRequester = -1;
+        undoResult = "";
     }
 
     private boolean automated(int seat) {
@@ -93,6 +106,10 @@ final class Room implements AutoCloseable {
     }
 
     synchronized void tick(long now) {
+        if (undoRequester >= 0) {
+            if (now >= voteDueAt) finishVote(now, "悔牌投票超时", false);
+            return;
+        }
         checkTurnDeadline(now);
         if (closed || waiting() || !automated(game.player)) {
             computerRevision = -1;
@@ -111,7 +128,7 @@ final class Room implements AutoCloseable {
     }
 
     void checkTurnDeadline(long now) {
-        if (closed || waiting()) return;
+        if (closed || waiting() || undoRequester >= 0) return;
         syncTurnDeadline(now);
         if (!automated(game.player) && now >= turnDueAt) {
             game.expireTurn();
@@ -165,9 +182,65 @@ final class Room implements AutoCloseable {
                 ? String.format(Locale.ROOT, "用户%03d", seat + 1) : names[seat];
     }
 
+    private void finishVote(long now, String result, boolean approved) {
+        if (approved) {
+            Game checkpoint = undoPoints[undoRequester];
+            for (int i = 0; i < undoPoints.length; i++) {
+                if (undoPoints[i] != null && undoPoints[i].revision >= checkpoint.revision) undoPoints[i] = null;
+            }
+            long nextRevision = game.revision + 1;
+            game = checkpoint;
+            game.revision = nextRevision;
+            timedWindow = -1;
+            syncTurnDeadline(now);
+        } else {
+            turnDueAt += now - (voteDueAt - VOTE_LIMIT_MS);
+            game.revision++;
+        }
+        computerRevision = -1;
+        undoRequester = -1;
+        undoResult = result;
+    }
+
+    private void approveIfUnanimous(long now) {
+        for (boolean voted : votes) if (!voted) return;
+        finishVote(now, "全票通过，已回档", true);
+    }
+
+    private void vote(int seat, String action, long revision, long now) throws JSONException {
+        if (revision != game.revision) throw new JSONException("牌局已更新，请重试");
+        if (action.equals("undo")) {
+            if (undoRequester >= 0 || undoPoints[seat] == null || undoRequests >= UNDO_LIMIT) {
+                throw new JSONException("当前无法申请悔牌");
+            }
+            syncTurnDeadline(now);
+            undoRequests++;
+            undoRequester = seat;
+            voteDueAt = now + VOTE_LIMIT_MS;
+            game.revision++;
+            undoResult = "";
+            for (int i = 0; i < votes.length; i++) votes[i] = i == seat || tokens[i] == null;
+            approveIfUnanimous(now);
+            return;
+        }
+        if (undoRequester < 0 || seat == undoRequester || votes[seat]) throw new JSONException("当前无法投票");
+        if (action.equals("undoNo")) finishVote(now, "悔牌未通过", false);
+        else {
+            votes[seat] = true;
+            approveIfUnanimous(now);
+        }
+    }
+
     private void apply(int seat, String action, int card, int expectedRound, long revision) throws JSONException {
-        if (action.isEmpty()) return;
         long now = clockMillis();
+        if (undoRequester >= 0 && now >= voteDueAt) finishVote(now, "悔牌投票超时", false);
+        if (action.isEmpty()) return;
+        if (!waiting() && expectedRound == round
+                && (action.equals("undo") || action.equals("undoYes") || action.equals("undoNo"))) {
+            vote(seat, action, revision, now);
+            return;
+        }
+        if (undoRequester >= 0) throw new JSONException("请等待悔牌投票结束");
         checkTurnDeadline(now);
         if (expectedRound == round && waiting()) {
             if (action.equals("ready") || action.equals("unready")) {
@@ -197,10 +270,13 @@ final class Room implements AutoCloseable {
             }
             return;
         }
-        if (waiting() || expectedRound != round || delegated[seat]
-                || revision != game.revision || !game.action(seat, action, card)) {
+        if (waiting() || expectedRound != round || delegated[seat] || revision != game.revision) {
             throw new JSONException("牌局已更新或当前不能执行该操作");
         }
+        Game checkpoint = action.equals("place") || action.equals("discard")
+                || action.equals("pair") || action.equals("fourth") ? new Game(game) : null;
+        if (!game.action(seat, action, card)) throw new JSONException("牌局已更新或当前不能执行该操作");
+        if (checkpoint != null) undoPoints[seat] = checkpoint;
         syncTurnDeadline(now);
     }
 
@@ -222,6 +298,8 @@ final class Room implements AutoCloseable {
         }
         if (seat < 0) throw new JSONException(game == null ? "房间已满" : "对局已开始，请创建新房间");
         if (command.optString("action").equals("leave")) {
+            if (undoRequester >= 0) finishVote(clockMillis(), "玩家退出，悔牌未通过", false);
+            undoPoints[seat] = null;
             tokens[seat] = null;
             names[seat] = null;
             avatars[seat] = 0;
@@ -252,11 +330,20 @@ final class Room implements AutoCloseable {
                     .put("photo", photos[i]));
         }
         JSONObject state = game == null ? new JSONObject() : game.view(seat);
-        if (!closed && !waiting() && !automated(game.player)) {
+        if (undoRequester >= 0) {
+            state.put("voteSeconds", Math.max(0, (voteDueAt - clockMillis() + 999) / 1000));
+            state.put("voted", votes[seat]);
+            int approved = 0;
+            for (boolean voted : votes) if (voted) approved++;
+            state.put("undoApproved", approved - 1);
+        } else if (!closed && !waiting() && !automated(game.player)) {
             long now = clockMillis();
             syncTurnDeadline(now);
             state.put("turnSeconds", Math.max(0, (turnDueAt - now + 999) / 1000));
         }
+        state.put("undoRequester", undoRequester).put("undoRemaining", UNDO_LIMIT - undoRequests)
+                .put("undoResult", undoResult)
+                .put("canUndo", !waiting() && undoRequester < 0 && undoRequests < UNDO_LIMIT && undoPoints[seat] != null);
         return state.put("protocol", PROTOCOL).put("seat", seat).put("capacity", tokens.length).put("joined", joined)
                 .put("round", round).put("lobby", game == null).put("online", online)
                 .put("members", members).put("canStart", canStart());

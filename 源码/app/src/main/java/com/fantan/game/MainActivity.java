@@ -78,6 +78,7 @@ public final class MainActivity extends Activity {
     private ValueCallback<String> photoCallback;
     private String pendingToggle;
     private int pendingRound;
+    private long pendingRevision;
     private int count = 4, selected = -1, session, latestPlaced = -1;
     private boolean busy, disconnected, immersive;
     private boolean rulesVisible;
@@ -87,6 +88,8 @@ public final class MainActivity extends Activity {
     private TextView turnCountdown;
     private ProgressBar turnProgress;
     private int turnSeconds = -1;
+    private int voteSeconds = -1;
+    private TextView voteCountdown;
 
     @Override public void onCreate(Bundle saved) {
         super.onCreate(saved);
@@ -789,9 +792,11 @@ public final class MainActivity extends Activity {
 
     private void remote(boolean join, String move) {
         if (busy) {
-            if (move.equals("ready") || move.equals("unready") || move.equals("delegate") || move.equals("resume")) {
+            if (move.equals("ready") || move.equals("unready") || move.equals("delegate") || move.equals("resume")
+                    || move.startsWith("undo")) {
                 pendingToggle = move;
                 pendingRound = state.optInt("round");
+                pendingRevision = state.optLong("revision", -1);
             }
             return;
         }
@@ -839,7 +844,8 @@ public final class MainActivity extends Activity {
                     pendingToggle = null;
                     boolean waiting = state.optBoolean("lobby") || state.optString("phase").equals("OVER");
                     boolean readiness = pending.equals("ready") || pending.equals("unready");
-                    if (state.optInt("round") == pendingRound && waiting == readiness) {
+                    if (state.optInt("round") == pendingRound && waiting == readiness
+                            && (!pending.startsWith("undo") || state.optLong("revision") == pendingRevision)) {
                         remote(false, pending);
                     }
                 }
@@ -850,9 +856,19 @@ public final class MainActivity extends Activity {
     private void accept(JSONObject update) {
         turnSeconds = update.optInt("turnSeconds", -1);
         update.remove("turnSeconds");
+        voteSeconds = update.optInt("voteSeconds", -1);
+        update.remove("voteSeconds");
+        String undoResult = update.optString("undoResult");
+        boolean newUndoResult = state != null && !undoResult.isEmpty()
+                && (!undoResult.equals(state.optString("undoResult"))
+                || state.optInt("undoRemaining") != update.optInt("undoRemaining"));
+        if (newUndoResult) toast(undoResult);
         if (state == null || state.optInt("round") != update.optInt("round")) {
             latestPlaced = -1;
             handScroll = null;
+        } else if (newUndoResult && undoResult.equals("全票通过，已回档")) {
+            latestPlaced = -1;
+            selected = -1;
         } else if (update.has("board") && state.has("board")) {
             JSONArray previous = state.optJSONArray("board"), next = update.optJSONArray("board");
             for (int suit = 0; suit < 4; suit++) {
@@ -874,6 +890,7 @@ public final class MainActivity extends Activity {
             refresh();
         }
         updateTurnCountdown();
+        updateVoteCountdown();
     }
 
     private void move(String name) {
@@ -889,6 +906,7 @@ public final class MainActivity extends Activity {
         if (state == null) return;
         turnCountdown = null;
         turnProgress = null;
+        voteCountdown = null;
         if (state.optBoolean("lobby")) {
             showReadyRoom();
             return;
@@ -935,11 +953,12 @@ public final class MainActivity extends Activity {
         title.addView(spacer, new LinearLayout.LayoutParams(0, 1, 1));
         String phase = state.optString("phase");
         boolean delegated = isDelegated(state);
+        boolean voting = state.optInt("undoRequester", -1) >= 0;
         if (!phase.equals("OVER")) {
             Button toggle = button(title, delegated ? "取消托管" : "托管", delegated,
                     () -> move(delegated ? "resume" : "delegate"));
             toggle.getLayoutParams().height = dp(44);
-            toggle.setEnabled(!disconnected);
+            toggle.setEnabled(!disconnected && !voting);
             toggle.setBackground(menuRipple(LobbyArt.roomPlate(density, delegated)));
         }
         Button exit = button(title, "退出", false, this::leave);
@@ -951,6 +970,14 @@ public final class MainActivity extends Activity {
         counters.setPadding(0, 0, 0, dp(7));
         stat(counters, "第 " + state.optInt("round") + " 局");
         stat(counters, "牌堆 " + state.optInt("remaining"));
+        if (!phase.equals("OVER")) {
+            TextView undo = label(counters, "悔牌 " + state.optInt("undoRemaining") + "/3", 12, INK);
+            undo.setPadding(dp(9), dp(4), dp(9), dp(4));
+            undo.setBackground(menuRipple(LobbyArt.roomPlate(density, true)));
+            undo.setOnClickListener(view -> move("undo"));
+            undo.setEnabled(state.optBoolean("canUndo") && !disconnected && !voting);
+            undo.setAlpha(undo.isEnabled() ? 1f : .66f);
+        }
         if (Build.VERSION.SDK_INT >= 28) {
             screen.setOnApplyWindowInsetsListener((view, insets) -> {
                 DisplayCutout cutout = insets.getDisplayCutout();
@@ -987,7 +1014,7 @@ public final class MainActivity extends Activity {
         handRow.setBaselineAligned(false);
         handRow.setPadding(dp(2), dp(5), dp(2), dp(3));
         handScroll.addView(handRow);
-        boolean selectable = phase.equals("PLAY") && seat == turn && !disconnected && !delegated;
+        boolean selectable = phase.equals("PLAY") && seat == turn && !disconnected && !delegated && !voting;
         for (int i = 0; i < hand.length(); i++) {
             int card = hand.optInt(i);
             TextView tile = card(handRow, card, true, selectable, selectable && containsCard(legal, card));
@@ -1000,6 +1027,8 @@ public final class MainActivity extends Activity {
             showSettlement();
             readyControls(controls, false);
             table.post(() -> table.fullScroll(View.FOCUS_DOWN));
+        } else if (voting) {
+            showUndoVote(controls, seat);
         } else if (delegated) {
             TextView notice = label(controls, "托管中 · 电脑代打，点击上方可接回", 13, GOLD);
             notice.setGravity(Gravity.CENTER);
@@ -1011,6 +1040,29 @@ public final class MainActivity extends Activity {
         }
 
         restoreScroll(handScroll, handX);
+    }
+
+    private void showUndoVote(LinearLayout controls, int seat) {
+        int requester = state.optInt("undoRequester");
+        JSONArray members = state.optJSONArray("members");
+        String name = members.optJSONObject(requester).optString("name");
+        voteCountdown = label(controls, "", 13, GOLD);
+        voteCountdown.setGravity(Gravity.CENTER);
+        updateVoteCountdown();
+        if (seat == requester || state.optBoolean("voted") || disconnected) {
+            label(controls, name + "申请悔牌 · 等待其他玩家投票", 13, INK).setGravity(Gravity.CENTER);
+        } else {
+            label(controls, name + "申请撤回上一次出牌及后续操作", 13, INK).setGravity(Gravity.CENTER);
+            LinearLayout line = row(controls);
+            matchAction(line, "同意", true, () -> move("undoYes"));
+            matchAction(line, "不同意", false, () -> move("undoNo"));
+        }
+    }
+
+    private void updateVoteCountdown() {
+        if (voteCountdown == null) return;
+        voteCountdown.setText("悔牌投票 · " + Math.max(0, voteSeconds) + " 秒 · "
+                + state.optInt("undoApproved") + "/" + (state.optInt("capacity") - 1) + " 同意");
     }
 
     private void updateTurnCountdown() {
@@ -1290,9 +1342,10 @@ public final class MainActivity extends Activity {
             time.setGravity(Gravity.CENTER);
             ProgressBar progress = new ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal);
             progress.setMax(60);
-            progress.setVisibility(active && !delegated ? View.VISIBLE : View.INVISIBLE);
+            boolean timed = active && !delegated && state.optInt("undoRequester", -1) < 0;
+            progress.setVisibility(timed ? View.VISIBLE : View.INVISIBLE);
             badge.addView(progress, new LinearLayout.LayoutParams(-1, dp(5)));
-            if (active && !delegated) {
+            if (timed) {
                 turnCountdown = time;
                 turnProgress = progress;
                 updateTurnCountdown();
@@ -1307,7 +1360,8 @@ public final class MainActivity extends Activity {
         felt.setBackground(LobbyArt.matchFelt(getResources().getDisplayMetrics().density, true));
         content.addView(felt, new LinearLayout.LayoutParams(-1, -2));
         JSONArray board = state.optJSONArray("board");
-        JSONArray legal = disconnected || isDelegated(state) ? null : state.optJSONArray("placeable");
+        JSONArray legal = disconnected || isDelegated(state) || state.optInt("undoRequester", -1) >= 0
+                ? null : state.optJSONArray("placeable");
         for (int suit = 0; suit < 4; suit++) {
             JSONArray cards = board.optJSONArray(suit);
             LinearLayout line = row(felt);
