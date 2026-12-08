@@ -18,7 +18,7 @@ import org.json.JSONObject;
 
 final class Room implements AutoCloseable {
     static final int PORT = 42707;
-    static final int PROTOCOL = 11;
+    static final int PROTOCOL = 12;
     private static final int UNDO_LIMIT = 3;
     private static final long VOTE_LIMIT_MS = 20_000;
     private static final long TURN_LIMIT_MS = 60_000;
@@ -47,6 +47,7 @@ final class Room implements AutoCloseable {
     private final boolean online;
     private ServerSocket listener;
     private Game game;
+    private JSONArray standings;
     private int round;
     private boolean closed;
 
@@ -81,7 +82,7 @@ final class Room implements AutoCloseable {
     }
 
     private boolean canStart() {
-        if (closed || !waiting()) return false;
+        if (closed || standings != null || !waiting()) return false;
         for (int i = 0; i < tokens.length; i++) {
             if (tokens[i] != null && !ready[i]) return false;
         }
@@ -238,6 +239,14 @@ final class Room implements AutoCloseable {
         long now = clockMillis();
         if (undoRequester >= 0 && now >= voteDueAt) finishVote(now, "悔牌投票超时", false);
         if (action.isEmpty()) return;
+        if (standings != null) throw new JSONException("本场已结束");
+        if (action.equals("endSession")) {
+            if (seat != 0 || game == null || !waiting() || expectedRound != round) {
+                throw new JSONException("房主可在本局结算后结束整场");
+            }
+            finishSession();
+            return;
+        }
         if (!waiting() && expectedRound == round
                 && (action.equals("undo") || action.equals("undoYes") || action.equals("undoNo"))) {
             vote(seat, action, revision, now);
@@ -281,6 +290,21 @@ final class Room implements AutoCloseable {
         if (!game.action(seat, action, card)) throw new JSONException("牌局已更新或当前不能执行该操作");
         if (checkpoint != null) undoPoints[seat] = checkpoint;
         syncTurnDeadline(now);
+    }
+
+    private void finishSession() throws JSONException {
+        Integer[] order = new Integer[totals.length];
+        for (int i = 0; i < order.length; i++) order[i] = i;
+        Arrays.sort(order, (a, b) -> Integer.compare(totals[b], totals[a]));
+        JSONArray result = new JSONArray();
+        int rank = 0;
+        for (int i = 0; i < order.length; i++) {
+            int seat = order[i];
+            if (i == 0 || totals[seat] != totals[order[i - 1]]) rank = i + 1;
+            result.put(new JSONObject().put("seat", seat).put("rank", rank)
+                    .put("name", game.names[seat]).put("total", totals[seat]));
+        }
+        standings = result;
     }
 
     private synchronized JSONObject request(JSONObject command) throws JSONException {
@@ -345,6 +369,7 @@ final class Room implements AutoCloseable {
                     .put("photo", photos[i]));
         }
         JSONObject state = game == null ? new JSONObject() : game.view(seat);
+        if (standings != null) state.put("standings", standings);
         if (undoRequester >= 0) {
             state.put("voteSeconds", Math.max(0, (voteDueAt - clockMillis() + 999) / 1000));
             state.put("voted", votes[seat]);

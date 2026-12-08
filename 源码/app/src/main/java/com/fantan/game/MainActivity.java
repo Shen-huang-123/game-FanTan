@@ -1022,6 +1022,10 @@ public final class MainActivity extends Activity {
         turnCountdown = null;
         turnProgress = null;
         voteCountdown = null;
+        if (state.has("standings")) {
+            showSessionSummary();
+            return;
+        }
         if (state.optBoolean("lobby")) {
             showReadyRoom();
             return;
@@ -1389,7 +1393,38 @@ public final class MainActivity extends Activity {
             Button start = matchAction(actions, "开始下一局", canStart, () -> move("start"));
             start.setEnabled(canStart && !disconnected);
             start.setAlpha(start.isEnabled() ? 1f : .58f);
+            Button end = matchAction(actions, "结束整场", false, () ->
+                    new AlertDialog.Builder(this).setTitle("结束整场")
+                            .setMessage("结束后，全桌将看到最终排名。")
+                            .setNegativeButton("继续玩", null)
+                            .setPositiveButton("结束整场", (dialog, which) -> move("endSession")).show());
+            end.setEnabled(!disconnected);
         }
+    }
+
+    private void showSessionSummary() {
+        ScrollView scroll = scrollPage();
+        setContentView(scroll);
+        LinearLayout summary = ruleSection("整场战绩", "共完成 " + state.optInt("round") + " 局");
+        JSONArray standings = state.optJSONArray("standings");
+        for (int i = 0; i < standings.length(); i++) {
+            JSONObject entry = standings.optJSONObject(i);
+            int rank = entry.optInt("rank");
+            int score = entry.optInt("total");
+            LinearLayout line = row(summary);
+            line.setGravity(Gravity.CENTER_VERTICAL);
+            line.setPadding(dp(8), dp(4), dp(8), dp(4));
+            line.setBackground(LobbyArt.roomPlate(getResources().getDisplayMetrics().density, rank == 1));
+            label(line, "第 " + rank + " 名", 13, GOLD).setLayoutParams(new LinearLayout.LayoutParams(dp(62), -2));
+            String name = entry.optString("name");
+            if (entry.optInt("seat") == state.optInt("seat")) name += "（你）";
+            label(line, name, 15, INK).setLayoutParams(new LinearLayout.LayoutParams(0, -2, 1));
+            label(line, (score > 0 ? "+" : "") + score + " 点", 14, GOLD);
+            LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(-1, -2);
+            params.topMargin = dp(5);
+            line.setLayoutParams(params);
+        }
+        lobbyButton(content, "返回首页", LobbyArt.Symbol.BACK, true, this::leave);
     }
 
     private void showReadyRoom() {
