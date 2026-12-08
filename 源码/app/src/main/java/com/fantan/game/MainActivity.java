@@ -45,6 +45,8 @@ import android.widget.HorizontalScrollView;
 import android.widget.ImageView;
 import android.widget.LinearLayout;
 import android.widget.ProgressBar;
+import android.widget.RadioButton;
+import android.widget.RadioGroup;
 import android.widget.ScrollView;
 import android.widget.Switch;
 import android.widget.TextView;
@@ -410,24 +412,22 @@ public final class MainActivity extends Activity {
             choice.setPadding(0, 0, 0, dp(5));
         }
         boolean hasSave = playPreferences().contains("soloSave");
-        lobbyButton(menu, hasSave ? "继续上局" : "单机开局", LobbyArt.Symbol.CARDS, true,
-                hasSave ? this::offerResume : this::startSolo);
+        if (hasSave) {
+            LinearLayout solo = row(menu);
+            Button resume = lobbyButton(solo, "继续上局", LobbyArt.Symbol.CARDS, true, this::restoreSolo);
+            Button fresh = lobbyButton(solo, "新开单机", LobbyArt.Symbol.CARDS, false, this::confirmNewSolo);
+            sizeHomeAction(resume, 1.25f, 54);
+            sizeHomeAction(fresh, 1, 54);
+        } else {
+            lobbyButton(menu, "单机开局", LobbyArt.Symbol.CARDS, true, this::startSolo);
+        }
         lobbyButton(menu, "创建局域网房间", LobbyArt.Symbol.HOST, false, () -> create(true));
         lobbyButton(menu, "加入局域网房间", LobbyArt.Symbol.JOIN, false, this::showJoin);
         LinearLayout tools = row(menu);
         Button rules = lobbyButton(tools, "玩法规则", LobbyArt.Symbol.CARDS, false, this::showRules);
-        Button pace = lobbyButton(tools, fastComputers() ? "节奏：快速" : "节奏：标准",
-                LobbyArt.Symbol.EDIT, false, this::chooseComputerPace);
+        Button settings = lobbyButton(tools, "设置", LobbyArt.Symbol.EDIT, false, this::showSettings);
         Button history = lobbyButton(tools, "战绩", LobbyArt.Symbol.CARDS, false, this::showSavedResults);
-        for (Button control : new Button[]{rules, pace, history}) {
-            LinearLayout.LayoutParams params = (LinearLayout.LayoutParams) control.getLayoutParams();
-            params.width = 0;
-            params.weight = 1;
-            params.setMargins(dp(2), dp(3), dp(2), dp(3));
-            control.setPadding(dp(10), 0, dp(10), 0);
-            control.setCompoundDrawables(null, null, null, null);
-            control.setTextSize(13);
-        }
+        for (Button control : new Button[]{rules, settings, history}) sizeHomeAction(control, 1, 48);
         LinearLayout profileLine = row(menu);
         profileLine.setGravity(Gravity.CENTER_VERTICAL);
         profileLine.setBackground(LobbyArt.profile(density));
@@ -1051,15 +1051,15 @@ public final class MainActivity extends Activity {
         }
     }
 
-    private void offerResume() {
-        new AlertDialog.Builder(this).setTitle("继续上局")
-                .setMessage("可回到上次保存的单机牌局；另开新局会在发牌后替换旧存档。")
+    private void confirmNewSolo() {
+        new AlertDialog.Builder(this).setTitle("新开单机")
+                .setMessage("新一局发牌后会替换上次的单机存档。")
                 .setNegativeButton("取消", null)
-                .setNeutralButton("另开新局", (dialog, which) -> startSolo())
-                .setPositiveButton("继续上局", (dialog, which) -> restoreSolo()).show();
+                .setPositiveButton("确认新开", (dialog, which) -> startSolo()).show();
     }
 
     private void restoreSolo() {
+        if (busy || room != null || host != null) return;
         try {
             room = Room.restoreSolo(new JSONObject(playPreferences().getString("soloSave", "")));
             savedSoloKey = "";
@@ -1075,22 +1075,44 @@ public final class MainActivity extends Activity {
         return getSharedPreferences("profile", MODE_PRIVATE).getBoolean("fastComputers", false);
     }
 
-    private void chooseComputerPace() {
+    private void sizeHomeAction(Button control, float weight, int height) {
+        LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(0, dp(height), weight);
+        params.setMargins(dp(2), dp(3), dp(2), dp(3));
+        control.setLayoutParams(params);
+        control.setPadding(dp(8), 0, dp(8), 0);
+        control.setCompoundDrawables(null, null, null, null);
+        control.setTextSize(14);
+        control.setBackground(menuRipple(LobbyArt.roomPlate(getResources().getDisplayMetrics().density, control.getText().equals("继续上局"))));
+    }
+
+    private void showSettings() {
         LinearLayout settings = new LinearLayout(this);
         settings.setPadding(dp(18), dp(8), dp(18), dp(8));
         settings.setOrientation(LinearLayout.VERTICAL);
-        matchAction(row(settings), fastComputers() ? "当前：快速 · 切到标准" : "当前：标准 · 切到快速",
-                false, () -> {
-                    getSharedPreferences("profile", MODE_PRIVATE).edit()
-                            .putBoolean("fastComputers", !fastComputers()).apply();
-                    showMenu();
-                    TextView control = (TextView) ((LinearLayout) settings.getChildAt(0)).getChildAt(0);
-                    control.setText(fastComputers() ? "当前：快速 · 切到标准" : "当前：标准 · 切到快速");
-                });
+        label(settings, "人机节奏", 15, GOLD);
+        RadioGroup modes = new RadioGroup(this);
+        modes.setOrientation(LinearLayout.HORIZONTAL);
+        settings.addView(modes);
+        RadioButton standard = paceChoice(modes, "标准");
+        RadioButton fast = paceChoice(modes, "快速");
+        modes.check(fastComputers() ? fast.getId() : standard.getId());
+        modes.setOnCheckedChangeListener((group, selected) -> getSharedPreferences("profile", MODE_PRIVATE)
+                .edit().putBoolean("fastComputers", selected == fast.getId()).apply());
+        label(settings, "应用到之后创建的房间和单机牌局。", 12, MUTED);
+        label(settings, "对局反馈", 15, GOLD);
         addFeedbackSwitch(settings, "对局音效", "sound", true);
         addFeedbackSwitch(settings, "轻震动", "haptics", false);
-        new AlertDialog.Builder(this).setTitle("人机节奏与反馈").setView(settings)
+        new AlertDialog.Builder(this).setTitle("设置").setView(settings)
                 .setPositiveButton("完成", null).show();
+    }
+
+    private RadioButton paceChoice(RadioGroup group, String name) {
+        RadioButton choice = new RadioButton(this);
+        choice.setId(View.generateViewId());
+        choice.setText(name);
+        choice.setTextColor(INK);
+        group.addView(choice, new RadioGroup.LayoutParams(0, dp(48), 1));
+        return choice;
     }
 
     private void addFeedbackSwitch(LinearLayout parent, String title, String key, boolean fallback) {
