@@ -1165,8 +1165,21 @@ public final class MainActivity extends Activity {
         if (history == null) addMoveLine(log, state);
         else if (history.length() == 0) label(log, "等候首个动作", 12, MUTED);
         else {
-            for (int i = history.length() - 1; i >= Math.max(0, history.length() - 2); i--) {
-                addMoveLine(log, history.optJSONObject(i));
+            int latest = history.length() - 1;
+            JSONObject last = history.optJSONObject(latest);
+            if (latest > 0 && last.optString("moveKind").equals("bonusDraw")) {
+                addMoveLine(log, history.optJSONObject(latest - 1));
+                int seat = last.optInt("moveSeat");
+                String name = state.optJSONArray("members").optJSONObject(seat).optString("name");
+                TextView outcome = label(log, "补摸 → " + name, 12, GOLD);
+                outcome.setPadding(0, 0, 0, 0);
+                outcome.setSingleLine(true);
+                outcome.setEllipsize(TextUtils.TruncateAt.END);
+                outcome.setTypeface(Typeface.DEFAULT, Typeface.BOLD);
+            } else {
+                for (int i = latest; i >= Math.max(0, latest - 1); i--) {
+                    addMoveLine(log, history.optJSONObject(i));
+                }
             }
             if (history.length() > 2) button(section, "更多", false, () -> showMoveHistory(history));
         }
@@ -1485,14 +1498,16 @@ public final class MainActivity extends Activity {
     }
 
     private void actions(LinearLayout controls, String phase) {
+        JSONArray placeable = state.optJSONArray("placeable");
+        boolean selectedPlacement = containsCard(placeable, selected);
         String hint;
         switch (phase) {
             case "READY":
-                hint = state.optJSONArray("placeable").length() > 0
-                        ? "选中高亮牌可直接贴，也可摸牌或叫停" : "轮到你 · 摸牌或叫停";
+                hint = selectedPlacement ? "已选 " + cardName(selected) + " · 可直接贴牌或摸牌"
+                        : placeable.length() > 0 ? "选一张高亮牌来贴，或直接摸牌" : "轮到你 · 摸牌或叫停";
                 break;
             case "PLAY":
-                hint = selected >= 0 && Game.rank(selected) == 7 && !containsCard(state.optJSONArray("placeable"), selected)
+                hint = selected >= 0 && Game.rank(selected) == 7 && !selectedPlacement
                         ? "7 只能贴。请另选一张牌" : "贴一张或弃一张 · 贴牌后立即交给下家";
                 break;
             case "PAIR": hint = "可以用两张同点数牌顶牌，也可以跳过"; break;
@@ -1505,14 +1520,17 @@ public final class MainActivity extends Activity {
         LinearLayout line = row(controls);
         switch (phase) {
             case "READY":
-                boolean direct = containsCard(state.optJSONArray("placeable"), selected);
-                if (direct) matchAction(line, "贴牌", true, () -> move("place"));
-                matchAction(line, "摸牌", !direct, () -> move("draw"));
+                if (placeable.length() > 0) {
+                    Button place = matchAction(line, "贴牌", selectedPlacement, () -> move("place"));
+                    place.setEnabled(selectedPlacement);
+                    place.setAlpha(selectedPlacement ? 1f : .68f);
+                }
+                matchAction(line, "摸牌", !selectedPlacement, () -> move("draw"));
                 matchAction(line, "叫停", false, () -> move("stop"));
                 break;
             case "PLAY":
                 if (selected >= 0) {
-                    if (containsCard(state.optJSONArray("placeable"), selected)) matchAction(line, "贴牌", true, () -> move("place"));
+                    if (selectedPlacement) matchAction(line, "贴牌", true, () -> move("place"));
                     if (Game.canDiscard(selected)) {
                         matchAction(line, "弃牌", false, () -> move("discard"));
                     }
@@ -1528,7 +1546,7 @@ public final class MainActivity extends Activity {
         }
     }
 
-    private void matchAction(LinearLayout line, String title, boolean primary, Runnable click) {
+    private Button matchAction(LinearLayout line, String title, boolean primary, Runnable click) {
         Button control = button(line, title, primary, click);
         LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(0, dp(49), 1);
         params.setMargins(dp(2), 0, dp(2), 0);
@@ -1538,6 +1556,7 @@ public final class MainActivity extends Activity {
         if (title.equals("摸牌")) {
             control.setCompoundDrawables(lobbyIcon(LobbyArt.Symbol.CARDS, 20), null, null, null);
         }
+        return control;
     }
 
     private boolean containsCard(JSONArray cards, int card) {
