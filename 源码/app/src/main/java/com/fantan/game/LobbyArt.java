@@ -78,8 +78,14 @@ final class LobbyArt {
     static Drawable matchFelt(float density, boolean lanes) {
         return drawn(density, (canvas, paint, width, height) -> {
             Path edge = bezel(new RectF(1, 1, width - 1, height - 1), 13);
-            fill(paint, vertical(height, 0xff123c2d, 0xff07251b));
+            fill(paint, vertical(height, 0xff153e32, 0xff09291f));
             canvas.drawPath(edge, paint);
+            if (lanes) {
+                canvas.save();
+                canvas.clipPath(edge);
+                drawFeltPattern(canvas, paint, width, height);
+                canvas.restore();
+            }
             stroke(paint, vertical(height, 0xffffdda2, 0xff8b693b, 0xffe3b873), 1.5f);
             canvas.drawPath(edge, paint);
             stroke(paint, vertical(height, 0x85d9b77c, 0x22d9b77c, 0x85d9b77c), .65f);
@@ -93,6 +99,68 @@ final class LobbyArt {
             for (float x : new float[]{8, width - 8}) {
                 for (float y : new float[]{8, height - 8}) diamond(canvas, paint, x, y, 2.6f, GOLD);
             }
+        });
+    }
+
+    private static void drawFeltPattern(Canvas canvas, Paint paint, float width, float height) {
+        fill(paint, new RadialGradient(width * .51f, height * .46f, width * .59f,
+                new int[]{0x354c926d, 0x0010251c}, null, Shader.TileMode.CLAMP));
+        canvas.drawRect(0, 0, width, height, paint);
+        color(paint, 0x1891bf9f);
+        paint.setStrokeWidth(.45f);
+        paint.setStyle(Paint.Style.STROKE);
+        for (int y = 8; y < height; y += 14) {
+            for (int x = 8 + y % 4 * 3; x < width; x += 14) {
+                canvas.drawOval(x - 3, y - 1, x + 3, y + 1, paint);
+                canvas.drawOval(x - 1, y - 3, x + 1, y + 3, paint);
+            }
+        }
+        for (int i = 0; i < 4; i++) {
+            canvas.save();
+            canvas.translate(i % 2 == 0 ? 5 : width - 5, i < 2 ? 5 : height - 5);
+            canvas.scale(i % 2 == 0 ? 1 : -1, i < 2 ? 1 : -1);
+            stroke(paint, vertical(23, 0xfff1ce8e, 0x658f6538), 1.15f);
+            Path flourish = new Path();
+            flourish.moveTo(0, 22);
+            flourish.cubicTo(4, 14, 8, 6, 23, 0);
+            flourish.moveTo(3, 15);
+            flourish.cubicTo(10, 13, 11, 6, 12, 3);
+            canvas.drawPath(flourish, paint);
+            canvas.restore();
+        }
+    }
+
+    static Drawable matchSeat(float density, boolean active) {
+        return drawn(density, (canvas, paint, width, height) -> {
+            Path outline = ornamentalBezel(new RectF(1, 1, width - 1, height - 1), 9);
+            fill(paint, active ? vertical(height, 0xff70333a, 0xff461824, 0xff271017)
+                    : vertical(height, 0xff254535, 0xff112d25, 0xff091d18));
+            canvas.drawPath(outline, paint);
+            canvas.save();
+            canvas.clipPath(outline);
+            fill(paint, new RadialGradient(width / 2, 15, Math.max(1, width * .75f),
+                    new int[]{active ? 0x56ffc477 : 0x357cc49f, 0x007cc49f}, null, Shader.TileMode.CLAMP));
+            canvas.drawRect(0, 0, width, height, paint);
+            canvas.restore();
+            stroke(paint, vertical(height, active ? 0xffffe5aa : 0xffc7a471,
+                    active ? 0xffbd7e51 : 0xff665838, active ? 0xfff9c071 : 0xff9d8054), active ? 1.45f : 1);
+            canvas.drawPath(outline, paint);
+            stroke(paint, vertical(height, 0x85ffe2aa, 0x18ffe2aa, 0x52ffe2aa), .65f);
+            canvas.drawPath(bezel(new RectF(4, 4, width - 4, height - 4), 6), paint);
+            diamond(canvas, paint, width / 2, 4, active ? 3 : 2, active ? 0xffffe3aa : GOLD);
+        });
+    }
+
+    static Drawable matchSlot(float density, boolean legal) {
+        return drawn(density, (canvas, paint, width, height) -> {
+            RectF edge = new RectF(1, 1, width - 1, height - 1);
+            fill(paint, legal ? vertical(height, 0xff926b36, 0xff41351d)
+                    : vertical(height, 0xff245645, 0xff102c23));
+            canvas.drawRoundRect(edge, 5, 5, paint);
+            stroke(paint, vertical(height, legal ? 0xffffdd90 : 0xffbba16f,
+                    legal ? 0xffe4ac52 : 0xff4a6347), legal ? 1.3f : .85f);
+            canvas.drawRoundRect(edge, 5, 5, paint);
+            diamond(canvas, paint, width / 2, height - 5, 1.55f, legal ? INK : 0x8bd9b77c);
         });
     }
 

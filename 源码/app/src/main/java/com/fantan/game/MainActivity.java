@@ -1316,6 +1316,7 @@ public final class MainActivity extends Activity {
         JSONArray players = state.optJSONArray("players");
         JSONArray members = state.optJSONArray("members");
         LinearLayout seats = row(content);
+        float density = getResources().getDisplayMetrics().density;
         int avatarSize = players.length() > 4 ? 31 : 37;
         for (int i = 0; i < players.length(); i++) {
             JSONObject player = players.optJSONObject(i);
@@ -1326,15 +1327,15 @@ public final class MainActivity extends Activity {
             LinearLayout badge = new LinearLayout(this);
             badge.setOrientation(LinearLayout.VERTICAL);
             badge.setGravity(Gravity.CENTER_HORIZONTAL);
-            badge.setPadding(dp(3), dp(4), dp(3), dp(4));
-            badge.setBackground(panel(active ? 0xff671e2b : 0xf0204031,
-                    active ? 0xff351018 : 0xf0082119, active ? 0xfff5cd83 : 0xff8b734d, 10));
+            badge.setPadding(dp(4), dp(6), dp(4), dp(5));
+            badge.setBackground(LobbyArt.matchSeat(density, active));
             LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(0, -2, 1);
             params.setMargins(0, 0, i == players.length() - 1 ? 0 : dp(3), dp(5));
             seats.addView(badge, params);
             ImageView portrait = avatarView(member.optInt("avatar"), member.optString("photo"), i == seat ? "你的头像" : null);
             FrameLayout ring = new FrameLayout(this);
-            if (active) ring.setBackground(panel(0xffffe0a0, 0xffb77b3d, GOLD, avatarSize));
+            ring.setBackground(panel(active ? 0xffffe5a3 : 0xffc1a375,
+                    active ? 0xffbd7745 : 0xff514a31, active ? GOLD : GOLD_DIM, avatarSize));
             ring.addView(portrait, new FrameLayout.LayoutParams(dp(avatarSize), dp(avatarSize), Gravity.CENTER));
             badge.addView(ring, new LinearLayout.LayoutParams(dp(avatarSize + 4), dp(avatarSize + 4)));
             TextView nameView = label(badge, name, 11, INK);
@@ -1342,6 +1343,7 @@ public final class MainActivity extends Activity {
             nameView.setSingleLine(true);
             nameView.setEllipsize(TextUtils.TruncateAt.END);
             nameView.setGravity(Gravity.CENTER);
+            nameView.setTypeface(Typeface.DEFAULT, Typeface.BOLD);
             nameView.setContentDescription(name);
             TextView stats = label(badge, details + (active || phase.equals("OVER")
                     ? " / " + player.optInt("total") : ""), 10, INK);
@@ -1358,7 +1360,9 @@ public final class MainActivity extends Activity {
             progress.setMax(60);
             boolean timed = active && !delegated && state.optInt("undoRequester", -1) < 0;
             progress.setVisibility(timed ? View.VISIBLE : View.INVISIBLE);
-            badge.addView(progress, new LinearLayout.LayoutParams(-1, dp(5)));
+            LinearLayout.LayoutParams meter = new LinearLayout.LayoutParams(-1, dp(3));
+            meter.setMargins(dp(4), dp(1), dp(4), 0);
+            badge.addView(progress, meter);
             if (timed) {
                 turnCountdown = time;
                 turnProgress = progress;
@@ -1376,21 +1380,29 @@ public final class MainActivity extends Activity {
         JSONArray board = state.optJSONArray("board");
         JSONArray legal = disconnected || isDelegated(state) || state.optInt("undoRequester", -1) >= 0
                 ? null : state.optJSONArray("placeable");
+        float density = getResources().getDisplayMetrics().density;
+        int tileHeight = dp(Math.min(rowHeight - 5, Math.max(28,
+                (getResources().getConfiguration().screenWidthDp - 58) * 2 / 13)));
         for (int suit = 0; suit < 4; suit++) {
             JSONArray cards = board.optJSONArray(suit);
             LinearLayout line = row(felt);
             line.setGravity(Gravity.CENTER_VERTICAL);
             line.setBaselineAligned(false);
             line.setLayoutParams(new LinearLayout.LayoutParams(-1, dp(rowHeight)));
-            TextView marker = label(line, SUITS[suit] + "\ufe0e", 18, suit % 2 == 1 ? 0xffff9a98 : GOLD);
+            boolean redSuit = suit % 2 == 1;
+            TextView marker = label(line, SUITS[suit] + "\ufe0e", 16, redSuit ? 0xffffa9a3 : GOLD);
             marker.setGravity(Gravity.CENTER);
-            marker.setLayoutParams(new LinearLayout.LayoutParams(dp(24), -1));
+            LinearLayout.LayoutParams markerParams = new LinearLayout.LayoutParams(dp(23), dp(23));
+            markerParams.rightMargin = dp(4);
+            marker.setLayoutParams(markerParams);
+            marker.setBackground(panel(redSuit ? 0xff65313a : 0xff345447,
+                    redSuit ? 0xff341a21 : 0xff152b23, redSuit ? 0xff946575 : GOLD_DIM, 14));
             marker.setPadding(0, 0, 0, 0);
             for (int rank = 0; rank < 13; rank++) {
                 int id = suit * 13 + rank;
                 if (containsCard(cards, id)) {
                     TextView tile = card(line, id, false, false, id == latestPlaced);
-                    LinearLayout.LayoutParams tileParams = new LinearLayout.LayoutParams(0, dp(rowHeight - 6), 1);
+                    LinearLayout.LayoutParams tileParams = new LinearLayout.LayoutParams(0, tileHeight, 1);
                     tileParams.setMargins(dp(1), 0, dp(1), 0);
                     tile.setLayoutParams(tileParams);
                     if (animate && id == latestPlaced) {
@@ -1401,13 +1413,17 @@ public final class MainActivity extends Activity {
                 } else {
                     TextView slot = label(line, rank == 6 ? "7" : "·", 12, rank == 6 ? GOLD : 0xff74957f);
                     slot.setGravity(Gravity.CENTER);
-                    slot.setLayoutParams(new LinearLayout.LayoutParams(0, dp(rowHeight - 6), 1));
+                    slot.setLayoutParams(new LinearLayout.LayoutParams(0, tileHeight, 1));
                     slot.setPadding(0, 0, 0, 0);
                     if (legal != null && containsCard(legal, id) && (selected < 0 || selected == id)) {
                         slot.setText(cardName(id).substring(1));
                         slot.setTextColor(INK);
-                        slot.setBackground(panel(0xff78602e, 0xff45361e, GOLD, 4));
-                    } else if (rank == 6) slot.setBackground(panel(0xff235546, 0xff12382c, GOLD_DIM, 4));
+                        slot.setTypeface(Typeface.DEFAULT, Typeface.BOLD);
+                        slot.setBackground(LobbyArt.matchSlot(density, true));
+                    } else if (rank == 6) {
+                        slot.setTypeface(Typeface.create("serif", Typeface.BOLD));
+                        slot.setBackground(LobbyArt.matchSlot(density, false));
+                    }
                 }
             }
         }
