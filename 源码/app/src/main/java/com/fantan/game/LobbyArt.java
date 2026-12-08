@@ -57,6 +57,10 @@ final class LobbyArt {
     }
 
     static Drawable sceneBackdrop(float density, Bitmap artwork, float headerHeight, float sceneFraction) {
+        return sceneBackdrop(density, artwork, headerHeight, sceneFraction, 0x68080f0d);
+    }
+
+    static Drawable sceneBackdrop(float density, Bitmap artwork, float headerHeight, float sceneFraction, int shade) {
         int split = Math.round(artwork.getHeight() * sceneFraction);
         Rect scene = new Rect(0, 0, artwork.getWidth(), split);
         Rect felt = new Rect(0, split, artwork.getWidth(), artwork.getHeight());
@@ -66,7 +70,7 @@ final class LobbyArt {
             paint.setFilterBitmap(true);
             canvas.drawBitmap(artwork, scene, new RectF(0, 0, width, headerHeight), paint);
             canvas.drawBitmap(artwork, felt, new RectF(0, headerHeight, width, height), paint);
-            fill(paint, vertical(headerHeight, 0x68080f0d, 0x00080f0d));
+            fill(paint, vertical(headerHeight, shade, shade & 0x00ffffff));
             canvas.drawRect(0, 0, width, headerHeight, paint);
         });
     }
@@ -106,6 +110,17 @@ final class LobbyArt {
             canvas.drawRoundRect(outline, radius, radius, paint);
             diamond(canvas, paint, 10, height / 2, 2.6f, GOLD);
             diamond(canvas, paint, width - 10, height / 2, 2.6f, GOLD);
+        });
+    }
+
+    static Drawable matchToolbarButton(float density, boolean active) {
+        return drawn(density, (canvas, paint, width, height) -> {
+            RectF edge = new RectF(1, 4, width - 1, height - 4);
+            fill(paint, vertical(height, active ? 0x917b2634 : 0x680d241d,
+                    active ? 0x84391420 : 0x8007100d));
+            canvas.drawRoundRect(edge, 16, 16, paint);
+            stroke(paint, vertical(height, 0xd9f5d098, 0x887e6240), .85f);
+            canvas.drawRoundRect(edge, 16, 16, paint);
         });
     }
 

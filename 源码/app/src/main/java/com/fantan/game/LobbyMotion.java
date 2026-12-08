@@ -107,7 +107,7 @@ final class LobbyMotion extends View {
         return animation;
     }
 
-    private static boolean animationsEnabled(Context context) {
+    static boolean animationsEnabled(Context context) {
         if (Build.VERSION.SDK_INT >= 26) return ValueAnimator.areAnimatorsEnabled();
         return Settings.Global.getFloat(context.getContentResolver(), Settings.Global.ANIMATOR_DURATION_SCALE, 1) != 0;
     }

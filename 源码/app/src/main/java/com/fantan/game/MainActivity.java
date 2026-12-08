@@ -80,6 +80,7 @@ public final class MainActivity extends Activity {
     private int pendingRound;
     private long pendingRevision;
     private int count = 4, selected = -1, session, latestPlaced = -1;
+    private boolean animatePlacement;
     private boolean busy, disconnected, immersive;
     private boolean rulesVisible;
     private Game practice;
@@ -865,9 +866,11 @@ public final class MainActivity extends Activity {
         if (newUndoResult) toast(undoResult);
         if (state == null || state.optInt("round") != update.optInt("round")) {
             latestPlaced = -1;
+            animatePlacement = false;
             handScroll = null;
         } else if (newUndoResult && undoResult.equals("全票通过，已回档")) {
             latestPlaced = -1;
+            animatePlacement = false;
             selected = -1;
         } else if (update.has("board") && state.has("board")) {
             JSONArray previous = state.optJSONArray("board"), next = update.optJSONArray("board");
@@ -876,6 +879,7 @@ public final class MainActivity extends Activity {
                 if (after.length() <= before.length()) continue;
                 latestPlaced = before.length() == 0 || before.optInt(0) != after.optInt(0)
                         ? after.optInt(0) : after.optInt(after.length() - 1);
+                animatePlacement = true;
             }
         }
         if (state != null && (state.optInt("round") != update.optInt("round")
@@ -921,14 +925,14 @@ public final class MainActivity extends Activity {
         content.setPadding(dp(10), 0, dp(10), dp(6));
         float density = getResources().getDisplayMetrics().density;
         int height = getResources().getConfiguration().screenHeightDp;
-        int banner = Math.max(106, Math.min(150, height * 18 / 100));
+        int banner = Math.max(109, Math.min(190, height * (height < 670 ? 19 : 23) / 100));
         int footer = Math.max(13, Math.min(46, (height - 530) / 6));
         LinearLayout screen = new LinearLayout(this);
         screen.setOrientation(LinearLayout.VERTICAL);
         if (matchIllustration == null) {
             matchIllustration = BitmapFactory.decodeResource(getResources(), R.drawable.match_backdrop);
         }
-        screen.setBackground(LobbyArt.sceneBackdrop(density, matchIllustration, banner, .19f));
+        screen.setBackground(LobbyArt.sceneBackdrop(density, matchIllustration, banner, .19f, 0x28080f0d));
         screen.addView(table, new LinearLayout.LayoutParams(-1, 0, 1));
         LinearLayout controls = new LinearLayout(this);
         controls.setOrientation(LinearLayout.VERTICAL);
@@ -937,7 +941,10 @@ public final class MainActivity extends Activity {
         setContentView(screen);
         LinearLayout heading = new LinearLayout(this);
         heading.setOrientation(LinearLayout.VERTICAL);
-        content.addView(heading, new LinearLayout.LayoutParams(-1, dp(banner)));
+        FrameLayout hero = new FrameLayout(this);
+        content.addView(hero, new LinearLayout.LayoutParams(-1, dp(banner)));
+        hero.addView(new LobbyMotion(this), new FrameLayout.LayoutParams(-1, -1));
+        hero.addView(heading, new FrameLayout.LayoutParams(-1, -1));
         LinearLayout title = row(heading);
         title.setGravity(Gravity.TOP);
         title.setBaselineAligned(false);
@@ -949,8 +956,6 @@ public final class MainActivity extends Activity {
         tableTitle.setGravity(Gravity.CENTER);
         tableTitle.setLayoutParams(new LinearLayout.LayoutParams(-2, dp(42)));
         tableTitle.setBackground(LobbyArt.roomPlate(density, true));
-        View spacer = new View(this);
-        title.addView(spacer, new LinearLayout.LayoutParams(0, 1, 1));
         String phase = state.optString("phase");
         boolean delegated = isDelegated(state);
         boolean voting = state.optInt("undoRequester", -1) >= 0;
@@ -959,12 +964,12 @@ public final class MainActivity extends Activity {
                     () -> move(delegated ? "resume" : "delegate"));
             toggle.getLayoutParams().height = dp(44);
             toggle.setEnabled(!disconnected && !voting);
-            toggle.setBackground(menuRipple(LobbyArt.roomPlate(density, delegated)));
+            styleMatchToolbar(toggle, density, delegated);
         }
         Button exit = button(title, "退出", false, this::leave);
         exit.setMinHeight(0);
         exit.getLayoutParams().height = dp(44);
-        exit.setBackground(menuRipple(LobbyArt.roomPlate(density, false)));
+        styleMatchToolbar(exit, density, false);
         exit.setCompoundDrawables(lobbyIcon(LobbyArt.Symbol.BACK, 15), null, null, null);
         LinearLayout counters = row(heading);
         counters.setPadding(0, 0, 0, dp(7));
@@ -994,7 +999,9 @@ public final class MainActivity extends Activity {
 
         int seat = state.optInt("seat"), turn = state.optInt("turn");
         renderSeats(seat, turn, phase);
-        renderBoard(Math.max(34, Math.min(72, height / (height < 640 ? 14 : 12))));
+        boolean animate = animatePlacement && LobbyMotion.animationsEnabled(this);
+        animatePlacement = false;
+        renderBoard(Math.max(34, Math.min(72, height / (height < 670 ? 14 : 12))), animate);
 
         if (!phase.equals("OVER")) showRecentMove(controls);
 
@@ -1063,6 +1070,13 @@ public final class MainActivity extends Activity {
         if (voteCountdown == null) return;
         voteCountdown.setText("悔牌投票 · " + Math.max(0, voteSeconds) + " 秒 · "
                 + state.optInt("undoApproved") + "/" + (state.optInt("capacity") - 1) + " 同意");
+    }
+
+    private void styleMatchToolbar(Button control, float density, boolean active) {
+        control.setTextSize(13);
+        control.setPadding(dp(9), 0, dp(9), 0);
+        control.setBackground(menuRipple(LobbyArt.matchToolbarButton(density, active)));
+        LobbyMotion.addPressFeedback(control);
     }
 
     private void updateTurnCountdown() {
@@ -1353,7 +1367,7 @@ public final class MainActivity extends Activity {
         }
     }
 
-    private void renderBoard(int rowHeight) {
+    private void renderBoard(int rowHeight, boolean animate) {
         LinearLayout felt = new LinearLayout(this);
         felt.setOrientation(LinearLayout.VERTICAL);
         felt.setPadding(dp(7), dp(7), dp(7), dp(7));
@@ -1379,6 +1393,11 @@ public final class MainActivity extends Activity {
                     LinearLayout.LayoutParams tileParams = new LinearLayout.LayoutParams(0, dp(rowHeight - 6), 1);
                     tileParams.setMargins(dp(1), 0, dp(1), 0);
                     tile.setLayoutParams(tileParams);
+                    if (animate && id == latestPlaced) {
+                        tile.setAlpha(.65f);
+                        tile.setTranslationY(-dp(5));
+                        tile.animate().alpha(1f).translationY(0).setDuration(210).start();
+                    }
                 } else {
                     TextView slot = label(line, rank == 6 ? "7" : "·", 12, rank == 6 ? GOLD : 0xff74957f);
                     slot.setGravity(Gravity.CENTER);
@@ -1441,6 +1460,7 @@ public final class MainActivity extends Activity {
         params.setMargins(dp(2), 0, dp(2), 0);
         control.setLayoutParams(params);
         control.setBackground(menuRipple(LobbyArt.matchButton(getResources().getDisplayMetrics().density, primary)));
+        LobbyMotion.addPressFeedback(control);
         if (title.equals("摸牌")) {
             control.setCompoundDrawables(lobbyIcon(LobbyArt.Symbol.CARDS, 20), null, null, null);
         }
