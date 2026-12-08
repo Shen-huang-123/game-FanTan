@@ -9,7 +9,7 @@ import org.json.JSONException;
 import org.json.JSONObject;
 
 final class Game {
-    enum Phase { READY, PLAY, PAIR, FOURTH, OVER }
+    enum Phase { READY, BONUS, PLAY, PAIR, FOURTH, OVER }
     final int[] totals;
     final int[] startingTotals;
     final List<JSONObject> history = new ArrayList<>();
@@ -173,6 +173,12 @@ final class Game {
         hands.get(player).add(take());
         phase = deck.isEmpty() ? Phase.OVER : Phase.PLAY;
         if (phase == Phase.OVER) result = "牌黄了 · 累计点数不变";
+        else if (!hasDiscard()) readyAfter(player);
+    }
+
+    private boolean hasDiscard() {
+        for (int card : hands.get(player)) if (canDiscard(card)) return true;
+        return false;
     }
 
     boolean canPlace(int card) {
@@ -197,26 +203,25 @@ final class Game {
         player = next(seat);
         if (player == pair) {
             player = original;
-            draw();
+            phase = Phase.BONUS;
         }
     }
 
     boolean action(int seat, String action, int card) {
         if (seat != player || phase == Phase.OVER) return false;
         Phase previousPhase = phase;
-        int remainingBefore = deck.size();
         List<Integer> hand = hands.get(player);
         switch (action) {
             case "draw":
-                if (phase != Phase.READY) return false;
+                if (phase != Phase.READY && phase != Phase.BONUS) return false;
                 draw();
                 break;
             case "stop":
-                if (phase != Phase.READY) return false;
+                if (phase != Phase.READY && phase != Phase.BONUS) return false;
                 settle();
                 break;
             case "place":
-                if ((phase != Phase.READY && phase != Phase.PLAY)
+                if ((phase != Phase.READY && phase != Phase.BONUS)
                         || !hand.contains(card) || !canPlace(card)) return false;
                 int suit = card / 13, r = rank(card);
                 hand.remove(Integer.valueOf(card));
@@ -256,24 +261,24 @@ final class Game {
                 if (phase != Phase.FOURTH || matches(player) == 0) return false;
                 removeMatches(hand, 1);
                 player = pair;
-                draw();
+                phase = Phase.BONUS;
                 break;
             default: return false;
         }
         skipUnavailableClaims();
         boolean continuedTurn = seat == player && phase == Phase.PLAY
-                && (previousPhase == Phase.READY || previousPhase == Phase.PLAY);
+                && (previousPhase == Phase.READY || previousPhase == Phase.BONUS);
         if (!continuedTurn) turnWindow++;
         if (action.equals("stop")) remember(seat, "stop", -1);
         if (action.equals("draw") || action.equals("place") || action.equals("discard")
                 || action.equals("pair") || action.equals("fourth")) {
             moveSeat = seat;
-            moveKind = action;
+            moveKind = action.equals("draw") && previousPhase == Phase.BONUS ? "bonusDraw" : action;
             moveCard = action.equals("draw") ? -1
                     : action.equals("place") || action.equals("discard") ? card : discarded;
             remember(moveSeat, moveKind, moveCard);
         }
-        if (!action.equals("draw") && deck.size() < remainingBefore) remember(player, "bonusDraw", -1);
+        if (phase == Phase.BONUS && previousPhase != Phase.BONUS) remember(player, "bonusTurn", -1);
         revision++;
         return true;
     }
@@ -338,7 +343,7 @@ final class Game {
             action(seat, "pass", -1);
             return;
         }
-        if (phase == Phase.READY) action(seat, "draw", -1);
+        if (phase == Phase.READY || phase == Phase.BONUS) action(seat, "draw", -1);
         if (phase != Phase.PLAY) return;
         List<Integer> hand = hands.get(seat);
         for (int card : hand) {
@@ -347,13 +352,16 @@ final class Game {
                 return;
             }
         }
-        if (!hand.isEmpty()) action(seat, "place", hand.get(0));
+        readyAfter(seat);
+        turnWindow++;
+        revision++;
     }
 
     void playComputer(boolean canCallStop) {
         List<Integer> hand = hands.get(player);
         switch (phase) {
             case READY:
+            case BONUS:
                 if (canCallStop && shouldCallStop()) {
                     action(player, "stop", -1);
                     break;
@@ -366,7 +374,6 @@ final class Game {
                 int bestScore = Integer.MAX_VALUE;
                 int[] exposed = exposedRanks();
                 for (int card : new ArrayList<>(hand)) {
-                    if (action(player, "place", card)) return;
                     if (!canDiscard(card)) continue;
                     List<Integer> remainder = new ArrayList<>(hand);
                     remainder.remove(Integer.valueOf(card));
@@ -377,6 +384,11 @@ final class Game {
                     }
                 }
                 if (best != null) action(player, "discard", best);
+                else {
+                    readyAfter(player);
+                    turnWindow++;
+                    revision++;
+                }
                 break;
             case PAIR:
             case FOURTH:
@@ -459,7 +471,7 @@ final class Game {
         Collections.sort(sorted);
         for (int card : sorted) {
             hand.put(card);
-            if (seat == player && (phase == Phase.READY || phase == Phase.PLAY) && canPlace(card)) {
+            if (seat == player && (phase == Phase.READY || phase == Phase.BONUS) && canPlace(card)) {
                 placeable.put(card);
             }
         }

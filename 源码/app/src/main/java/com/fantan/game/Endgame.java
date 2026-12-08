@@ -64,8 +64,8 @@ enum Endgame {
         switch (this) {
             case OPEN: return game.low[1] == 7 && game.deck.size() == 2;
             case EDGE: return game.high[1] == 9 && game.player == 1;
-            case PAIR: return action.equals("pair") && game.player == 0 && game.phase == Game.Phase.PLAY;
-            case FOURTH: return action.equals("fourth") && game.player == 1 && game.phase == Game.Phase.PLAY;
+            case PAIR: return action.equals("pair") && game.player == 0 && game.phase == Game.Phase.BONUS;
+            case FOURTH: return action.equals("fourth") && game.player == 1 && game.phase == Game.Phase.BONUS;
             case TIE: return game.phase == Game.Phase.PLAY;
             case LAST: return game.phase == Game.Phase.READY && game.deck.size() == 1;
             default: return false;
