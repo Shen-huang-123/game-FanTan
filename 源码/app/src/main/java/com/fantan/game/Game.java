@@ -121,16 +121,22 @@ final class Game {
     }
 
     static int score(List<Integer> hand) {
-        int[] counts = rankCounts(hand);
         int score = 0;
-        for (int r = 1; r <= 13; r++) {
-            if (counts[r] != 4) score += counts[r] * (r == 7 ? 25 : r);
-        }
-        if (counts[14] != counts[15]) score += 30;
+        for (int points : scoreByRank(hand)) score += points;
         return score;
     }
 
-    private static int[] rankCounts(List<Integer> hand) {
+    static int[] scoreByRank(List<Integer> hand) {
+        int[] counts = rankCounts(hand);
+        int[] points = new int[16];
+        for (int r = 1; r <= 13; r++) {
+            if (counts[r] != 4) points[r] = counts[r] * (r == 7 ? 25 : r);
+        }
+        if (counts[14] != counts[15]) points[counts[14] == 1 ? 14 : 15] = 30;
+        return points;
+    }
+
+    static int[] rankCounts(List<Integer> hand) {
         int[] counts = new int[16];
         for (int card : hand) counts[rank(card)]++;
         return counts;

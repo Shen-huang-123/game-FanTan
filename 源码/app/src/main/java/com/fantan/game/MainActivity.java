@@ -86,9 +86,9 @@ public final class MainActivity extends Activity {
     private String nickname, defaultNickname, photo;
     private int avatar;
     private ValueCallback<String> photoCallback;
-    private String pendingToggle;
-    private int pendingRound;
-    private long pendingRevision;
+    private JSONObject pendingCommand;
+    private boolean submittingMove;
+    private TextView phaseStatus;
     private int count = 4, selected = -1, session, latestPlaced = -1;
     private boolean animatePlacement;
     private JSONObject claimEffect;
@@ -150,7 +150,7 @@ public final class MainActivity extends Activity {
             room.pauseSolo();
             saveSolo();
         }
-        pendingToggle = null;
+        pendingCommand = null;
         if (host != null && state != null && !disconnected) {
             disconnected = true;
             selected = -1;
@@ -330,7 +330,8 @@ public final class MainActivity extends Activity {
         savedSoloKey = "";
         host = token = null;
         state = null;
-        pendingToggle = null;
+        pendingCommand = null;
+        submittingMove = false;
         selected = -1;
         latestPlaced = -1;
         busy = disconnected = false;
@@ -1134,15 +1135,7 @@ public final class MainActivity extends Activity {
     }
 
     private void remote(boolean join, String move) {
-        if (busy) {
-            if (move.equals("ready") || move.equals("unready") || move.equals("delegate") || move.equals("resume")
-                    || move.startsWith("undo")) {
-                pendingToggle = move;
-                pendingRound = state.optInt("round");
-                pendingRevision = state.optLong("revision", -1);
-            }
-            return;
-        }
+        if (busy && (join || move.isEmpty() || state == null || submittingMove || pendingCommand != null)) return;
         JSONObject command = new JSONObject();
         try {
             command.put("protocol", Room.PROTOCOL).put("token", token).put("join", join).put("action", move).put("card", selected)
@@ -1155,7 +1148,19 @@ public final class MainActivity extends Activity {
             toast(error.getMessage());
             return;
         }
+        if (busy) {
+            pendingCommand = command;
+            submissionStatus("提交中…");
+            return;
+        }
+        sendRemote(join, command);
+    }
+
+    private void sendRemote(boolean join, JSONObject command) {
+        String move = command.optString("action");
         busy = true;
+        submittingMove = !join && !move.isEmpty();
+        if (submittingMove) submissionStatus("提交中…");
         int requestSession = session;
         String address = host;
         network.submit(() -> {
@@ -1169,11 +1174,13 @@ public final class MainActivity extends Activity {
             handler.post(() -> {
                 if (session != requestSession) return;
                 busy = false;
+                submittingMove = false;
                 if (reply != null && !reply.has("error") && reply.optInt("protocol") == Room.PROTOCOL) {
                     boolean recovered = disconnected;
                     disconnected = false;
                     if (recovered) rendered = "";
                     accept(reply);
+                    if (!move.isEmpty() && phaseStatus != null && phaseStatus.getText().toString().equals("提交中…")) refresh();
                     if (recovered) toast("已回到原座位");
                 } else if (!join && reply != null && reply.optBoolean("seatLost")) {
                     String message = reply.optString("error");
@@ -1185,26 +1192,36 @@ public final class MainActivity extends Activity {
                     host = token = null;
                     toast(reply == null ? "连接失败，请检查 IP 和 Wi-Fi" : reply.optString("error", "请与房主使用同一版本"));
                 } else if (!move.isEmpty()) {
-                    toast(reply == null ? "连接中断，正在重连" : reply.optString("error"));
+                    submissionStatus(reply == null ? "连接中断，正在重连" : reply.optString("error"));
                 }
                 if (!join && reply == null && !disconnected) {
                     disconnected = true;
                     selected = -1;
-                    pendingToggle = null;
+                    pendingCommand = null;
                     refresh();
                 }
-                if (pendingToggle != null && foreground && !disconnected && state != null) {
-                    String pending = pendingToggle;
-                    pendingToggle = null;
-                    boolean waiting = state.optBoolean("lobby") || state.optString("phase").equals("OVER");
-                    boolean readiness = pending.equals("ready") || pending.equals("unready");
-                    if (state.optInt("round") == pendingRound && waiting == readiness
-                            && (!pending.startsWith("undo") || state.optLong("revision") == pendingRevision)) {
-                        remote(false, pending);
-                    }
+                if (pendingCommand != null && foreground && !disconnected && state != null) {
+                    JSONObject pending = pendingCommand;
+                    pendingCommand = null;
+                    if (state.optInt("round") == pending.optInt("round")
+                            && state.optLong("revision", -1) == pending.optLong("revision", -1)) {
+                        sendRemote(false, pending);
+                    } else submissionStatus("牌局已更新，请重新选择");
                 }
             });
         });
+    }
+
+    private void submissionStatus(String message) {
+        if (phaseStatus == null) {
+            if (!message.equals("提交中…")) toast(message);
+            return;
+        }
+        TextView status = phaseStatus;
+        status.setText(message);
+        if (!message.equals("提交中…")) handler.postDelayed(() -> {
+            if (phaseStatus == status && !submittingMove && pendingCommand == null) refresh();
+        }, 1800);
     }
 
     private void accept(JSONObject update) {
@@ -1318,6 +1335,7 @@ public final class MainActivity extends Activity {
         turnCountdown = null;
         turnProgress = null;
         voteCountdown = null;
+        phaseStatus = null;
         if (state.has("standings")) {
             showSessionSummary();
             return;
@@ -1467,8 +1485,8 @@ public final class MainActivity extends Activity {
             nextRoundControls(controls, seat);
         } else if (voting) {
             showUndoVote(controls, seat);
-        } else if (seat == turn && !disconnected && !delegated) {
-            actions(controls, phase);
+        } else {
+            actions(controls, phase, seat == turn && !disconnected && !delegated);
         }
 
         restoreScroll(handScroll, handX);
@@ -1527,6 +1545,10 @@ public final class MainActivity extends Activity {
 
     private void updateVoteCountdown() {
         if (voteCountdown == null) return;
+        if (submittingMove || pendingCommand != null) {
+            voteCountdown.setText("提交中…");
+            return;
+        }
         String name = state.optJSONArray("members").optJSONObject(state.optInt("undoRequester")).optString("name");
         voteCountdown.setText(name + "申请悔牌 · " + Math.max(0, voteSeconds) + " 秒 · "
                 + state.optInt("undoApproved") + "/" + (state.optInt("capacity") - 1) + " 同意");
@@ -1534,11 +1556,16 @@ public final class MainActivity extends Activity {
 
     private void showPhaseStatus(LinearLayout controls, int seat, int turn, String phase, boolean voting, boolean delegated) {
         TextView status = label(controls, "", 12, GOLD);
+        phaseStatus = status;
+        status.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
         status.setPadding(dp(3), dp(3), dp(3), dp(2));
         status.setGravity(Gravity.CENTER);
         status.setSingleLine(true);
         status.setEllipsize(TextUtils.TruncateAt.MIDDLE);
-        if (disconnected) {
+        if (submittingMove || pendingCommand != null) {
+            status.setText("提交中…");
+            if (voting) voteCountdown = status;
+        } else if (disconnected) {
             status.setText("连接中断 · 正在重连");
         } else if (voting) {
             voteCountdown = status;
@@ -2100,6 +2127,12 @@ public final class MainActivity extends Activity {
             stats.setPadding(0, 0, 0, 0);
             stats.setGravity(Gravity.CENTER);
             stats.setContentDescription(details + "，累计 " + player.optInt("total") + " 点");
+            if (i == seat) {
+                stats.setTextColor(GOLD);
+                stats.setContentDescription(details + "，查看手牌分明细");
+                badge.setOnClickListener(view -> showHandScore());
+                stats.setOnClickListener(view -> showHandScore());
+            }
             boolean delegated = member.optBoolean("delegated");
             boolean reconnecting = member.optBoolean("reconnecting");
             String status = reconnecting ? "重连中"
@@ -2122,6 +2155,29 @@ public final class MainActivity extends Activity {
                 updateTurnCountdown();
             }
         }
+    }
+
+    private void showHandScore() {
+        JSONArray cards = state.optJSONArray("hand");
+        java.util.List<Integer> hand = new java.util.ArrayList<>();
+        for (int i = 0; i < cards.length(); i++) hand.add(cards.optInt(i));
+        int[] counts = Game.rankCounts(hand);
+        int[] points = Game.scoreByRank(hand);
+        StringBuilder detail = new StringBuilder();
+        String[] ranks = {"", "A", "2", "3", "4", "5", "6", "7", "8", "9", "10", "J", "Q", "K", "小王", "大王"};
+        for (int rank = 1; rank <= 15; rank++) {
+            if (counts[rank] == 0) continue;
+            if (rank >= 14 && counts[14] == 1 && counts[15] == 1) {
+                detail.append("大小王：合计 0 分\n");
+                break;
+            }
+            detail.append(ranks[rank]);
+            if (counts[rank] > 1) detail.append(" × ").append(counts[rank]);
+            detail.append("：").append(points[rank]).append(" 分\n");
+        }
+        new AlertDialog.Builder(this).setTitle("你的手牌分 · " + Game.score(hand) + " 分")
+                .setMessage(detail.length() == 0 ? "手上没有牌" : detail.toString().trim())
+                .setPositiveButton("关闭", null).show();
     }
 
     private void renderBoard(int rowHeight, boolean animate) {
@@ -2173,6 +2229,16 @@ public final class MainActivity extends Activity {
                         slot.setTextColor(INK);
                         slot.setTypeface(Typeface.DEFAULT, Typeface.BOLD);
                         slot.setBackground(LobbyArt.matchSlot(density, true));
+                        if (selected == id) {
+                            slot.setContentDescription("贴到 " + cardName(id) + " 落点");
+                            slot.setOnClickListener(view -> move("place"));
+                            line.post(() -> {
+                                android.graphics.Rect hit = new android.graphics.Rect();
+                                slot.getHitRect(hit);
+                                hit.inset(-dp(8), -dp(4));
+                                line.setTouchDelegate(new android.view.TouchDelegate(hit, slot));
+                            });
+                        }
                     } else if (rank == 6) {
                         slot.setTypeface(Typeface.create("serif", Typeface.BOLD));
                         slot.setBackground(LobbyArt.matchSlot(density, false));
@@ -2182,36 +2248,28 @@ public final class MainActivity extends Activity {
         }
     }
 
-    private void actions(LinearLayout controls, String phase) {
+    private void actions(LinearLayout controls, String phase, boolean available) {
         JSONArray placeable = state.optJSONArray("placeable");
         boolean selectedPlacement = containsCard(placeable, selected);
         LinearLayout line = row(controls);
-        switch (phase) {
-            case "READY":
-                if (placeable.length() > 0) {
-                    Button place = matchAction(line, "贴牌", selectedPlacement, () -> move("place"));
-                    place.setEnabled(selectedPlacement);
-                    place.setAlpha(selectedPlacement ? 1f : .68f);
-                }
-                matchAction(line, "摸牌", !selectedPlacement, () -> move("draw"));
-                matchAction(line, "叫停", false, () -> move("stop"));
-                break;
-            case "PLAY":
-                if (selected >= 0) {
-                    if (selectedPlacement) matchAction(line, "贴牌", true, () -> move("place"));
-                    if (Game.canDiscard(selected)) {
-                        matchAction(line, "弃牌", false, () -> move("discard"));
-                    }
-                }
-                break;
-            case "PAIR":
-            case "FOURTH":
-                matchAction(line, phase.equals("PAIR") ? "两张顶牌" : "第四张顶牌", true,
-                        () -> move(phase.equals("PAIR") ? "pair" : "fourth"));
-                matchAction(line, "跳过", false, () -> move("pass"));
-                break;
-            default: break;
+        if (available && (phase.equals("PAIR") || phase.equals("FOURTH"))) {
+            boolean pair = phase.equals("PAIR");
+            matchAction(line, pair ? "两张顶牌" : "第四张顶牌", true, () -> move(pair ? "pair" : "fourth"));
+            matchAction(line, "跳过", false, () -> move("pass"));
+        } else {
+            fixedAction(line, "摸牌", "draw", available && phase.equals("READY"), !selectedPlacement);
+            fixedAction(line, "贴牌", "place", available && selectedPlacement, true);
+            fixedAction(line, "弃牌", "discard", available && phase.equals("PLAY") && Game.canDiscard(selected), false);
+            fixedAction(line, "叫停", "stop", available && phase.equals("READY"), false);
         }
+    }
+
+    private void fixedAction(LinearLayout line, String title, String action, boolean enabled, boolean primary) {
+        Button control = matchAction(line, title, enabled && primary, () -> move(action));
+        control.setCompoundDrawables(null, null, null, null);
+        control.setPadding(0, 0, 0, 0);
+        control.setEnabled(enabled);
+        control.setAlpha(enabled ? 1f : .56f);
     }
 
     private Button matchAction(LinearLayout line, String title, boolean primary, Runnable click) {
@@ -2257,9 +2315,10 @@ public final class MainActivity extends Activity {
                 picked || highlight ? 0xffe49a27 : 0xffbba073, inHand ? 7 : 4));
         if (inHand) tile.setElevation(dp(picked ? 4 : 2));
         if (selectable) tile.setOnClickListener(view -> {
-            if (busy) return;
+            if (submittingMove || pendingCommand != null) return;
             selected = selected == card ? -1 : card;
-            accept(state);
+            rendered = state.toString() + selected + disconnected;
+            refresh();
         });
         return tile;
     }
