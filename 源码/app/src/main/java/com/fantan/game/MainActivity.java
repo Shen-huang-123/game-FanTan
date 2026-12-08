@@ -391,7 +391,7 @@ public final class MainActivity extends Activity {
         button(bar, "返回首页", false, this::showMenu);
         button(content, "动手练习 · 3 关", true, () -> startPractice(0));
 
-        ruleSection("开局与回合", "2～6 人使用一副含大小王的牌，每人先拿 6 张。正常回合先决定是否叫停。继续打就摸一张，然后贴牌或弃一张。");
+        ruleSection("开局与回合", "2～6 人使用一副含大小王的牌，每人先拿 6 张。正常回合开始时，可以直接贴手里的合法牌，也可以叫停或摸一张。直接贴牌后立即交给下家，无需摸牌。选择摸牌后，可以贴牌或弃一张。");
         LinearLayout attachment = ruleSection("贴牌", "7 只能贴，不能弃。贴出手里的 7 会开启该花色的牌列。开列后可接任一端的同花色相邻点数。每回合贴一张，贴出后立即交给下家。");
         LinearLayout example = row(attachment);
         example.setGravity(Gravity.CENTER_VERTICAL);
@@ -411,7 +411,7 @@ public final class MainActivity extends Activity {
         practice.deck.add(0);
         practice.deck.add(1);
         for (java.util.List<Integer> hand : practice.hands) hand.clear();
-        practice.phase = Game.Phase.PLAY;
+        practice.phase = index == 2 ? Game.Phase.PLAY : Game.Phase.READY;
         if (index == 0) {
             practice.hands.get(0).add(19);
             practice.hands.get(0).add(18);
@@ -437,8 +437,8 @@ public final class MainActivity extends Activity {
         String hint;
         if (lesson == 0) hint = practiceStep == 0 ? "选一张牌开启红桃牌列。" : "红桃 7 已开列，回合立即交给下家。";
         else if (lesson == 1) {
-            hint = practiceStep == 0 ? "桌上已有红桃 7。选一张同花色的相邻牌贴上。"
-                    : "贴牌成功，回合已交给小樱。手里剩下的牌留到后面的回合。";
+            hint = practiceStep == 0 ? "桌上已有红桃 7。摸牌前，直接选一张同花色的相邻牌贴上。"
+                    : "贴牌成功，没有摸牌，回合已交给小樱。";
         } else {
             switch (practiceStep) {
                 case 0: hint = "你弃了黑桃 9。以小樱的身份，用两张 9 顶牌。"; break;
@@ -1012,10 +1012,12 @@ public final class MainActivity extends Activity {
         handRow.setBaselineAligned(false);
         handRow.setPadding(dp(2), dp(5), dp(2), dp(3));
         handScroll.addView(handRow);
-        boolean selectable = phase.equals("PLAY") && seat == turn && !disconnected && !delegated && !voting;
+        boolean yourTurn = seat == turn && !disconnected && !delegated && !voting;
         for (int i = 0; i < hand.length(); i++) {
             int card = hand.optInt(i);
-            TextView tile = card(handRow, card, true, selectable, selectable && containsCard(legal, card));
+            boolean placeable = containsCard(legal, card);
+            boolean selectable = yourTurn && (phase.equals("PLAY") || phase.equals("READY") && placeable);
+            TextView tile = card(handRow, card, true, selectable, selectable && placeable);
             int width = getResources().getConfiguration().screenWidthDp;
             tile.getLayoutParams().width = dp(Math.max(37, Math.min(56, (width - 24) / 7 - 4)));
             tile.getLayoutParams().height = dp(height < 640 ? 55 : 65);
@@ -1423,7 +1425,10 @@ public final class MainActivity extends Activity {
     private void actions(LinearLayout controls, String phase) {
         String hint;
         switch (phase) {
-            case "READY": hint = "轮到你 · 摸牌，或在摸牌前叫停"; break;
+            case "READY":
+                hint = state.optJSONArray("placeable").length() > 0
+                        ? "选中高亮牌可直接贴，也可摸牌或叫停" : "轮到你 · 摸牌或叫停";
+                break;
             case "PLAY":
                 hint = selected >= 0 && Game.rank(selected) == 7 && !containsCard(state.optJSONArray("placeable"), selected)
                         ? "7 只能贴。请另选一张牌" : "贴一张或弃一张 · 贴牌后立即交给下家";
@@ -1438,7 +1443,9 @@ public final class MainActivity extends Activity {
         LinearLayout line = row(controls);
         switch (phase) {
             case "READY":
-                matchAction(line, "摸牌", true, () -> move("draw"));
+                boolean direct = containsCard(state.optJSONArray("placeable"), selected);
+                if (direct) matchAction(line, "贴牌", true, () -> move("place"));
+                matchAction(line, "摸牌", !direct, () -> move("draw"));
                 matchAction(line, "叫停", false, () -> move("stop"));
                 break;
             case "PLAY":

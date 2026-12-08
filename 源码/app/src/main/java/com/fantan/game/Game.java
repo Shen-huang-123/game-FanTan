@@ -140,7 +140,8 @@ final class Game {
                 settle();
                 break;
             case "place":
-                if (phase != Phase.PLAY || !hand.contains(card) || !canPlace(card)) return false;
+                if ((phase != Phase.READY && phase != Phase.PLAY)
+                        || !hand.contains(card) || !canPlace(card)) return false;
                 int suit = card / 13, r = rank(card);
                 hand.remove(Integer.valueOf(card));
                 if (r == 7) {
@@ -276,7 +277,12 @@ final class Game {
         List<Integer> hand = hands.get(player);
         switch (phase) {
             case READY:
-                action(player, canCallStop && score(hand) <= 8 ? "stop" : "draw", -1);
+                if (canCallStop && score(hand) <= 8) {
+                    action(player, "stop", -1);
+                    break;
+                }
+                for (int card : hand) if (action(player, "place", card)) return;
+                action(player, "draw", -1);
                 break;
             case PLAY:
                 Integer best = null;
@@ -320,7 +326,9 @@ final class Game {
         Collections.sort(sorted);
         for (int card : sorted) {
             hand.put(card);
-            if (seat == player && phase == Phase.PLAY && canPlace(card)) placeable.put(card);
+            if (seat == player && (phase == Phase.READY || phase == Phase.PLAY) && canPlace(card)) {
+                placeable.put(card);
+            }
         }
         for (int s = 0; s < 4; s++) {
             JSONArray row = new JSONArray();
