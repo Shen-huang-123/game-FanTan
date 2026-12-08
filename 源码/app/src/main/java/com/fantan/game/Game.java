@@ -21,6 +21,7 @@ final class Game {
     int lastAttached = -1;
     String result = "";
     long revision;
+    long turnWindow;
 
     Game(int[] totals, String[] names) {
         this.totals = totals;
@@ -92,6 +93,7 @@ final class Game {
 
     boolean action(int seat, String action, int card) {
         if (seat != player || phase == Phase.OVER) return false;
+        Phase previousPhase = phase;
         List<Integer> hand = hands.get(player);
         switch (action) {
             case "draw":
@@ -152,6 +154,9 @@ final class Game {
             default: return false;
         }
         skipUnavailableClaims();
+        boolean continuedTurn = seat == player && phase == Phase.PLAY
+                && (previousPhase == Phase.READY || previousPhase == Phase.PLAY);
+        if (!continuedTurn) turnWindow++;
         if (action.equals("draw") || action.equals("place") || action.equals("discard")
                 || action.equals("pair") || action.equals("fourth")) {
             moveSeat = seat;
@@ -214,6 +219,28 @@ final class Game {
             result = names[player] + " 叫停成功 · +" + gain + " 点";
         }
         phase = Phase.OVER;
+    }
+
+    void expireTurn() {
+        int seat = player;
+        if (phase == Phase.PAIR || phase == Phase.FOURTH) {
+            action(seat, "pass", -1);
+            return;
+        }
+        if (phase == Phase.READY) action(seat, "draw", -1);
+        if (phase != Phase.PLAY) return;
+        if (lastAttached >= 0) {
+            action(seat, "finish", -1);
+            return;
+        }
+        List<Integer> hand = hands.get(seat);
+        for (int card : hand) {
+            if (canDiscard(card)) {
+                action(seat, "discard", card);
+                return;
+            }
+        }
+        if (!hand.isEmpty()) action(seat, "place", hand.get(0));
     }
 
     void playComputer() {

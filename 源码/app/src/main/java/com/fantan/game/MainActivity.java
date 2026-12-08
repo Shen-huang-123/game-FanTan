@@ -80,6 +80,8 @@ public final class MainActivity extends Activity {
     private int count = 4, selected = -1, session, latestPlaced = -1;
     private boolean busy, disconnected, focusPlaced, immersive;
     private boolean rulesVisible;
+    private TextView turnCountdown;
+    private int turnSeconds = -1;
 
     @Override public void onCreate(Bundle saved) {
         super.onCreate(saved);
@@ -104,7 +106,7 @@ public final class MainActivity extends Activity {
     private final Runnable pulse = new Runnable() {
         @Override public void run() {
             if (room != null) {
-                room.tick(android.os.SystemClock.uptimeMillis());
+                room.tick(Room.clockMillis());
                 local("");
             } else if (host != null && !busy) {
                 remote(false, "");
@@ -737,6 +739,8 @@ public final class MainActivity extends Activity {
     }
 
     private void accept(JSONObject update) {
+        turnSeconds = update.optInt("turnSeconds", -1);
+        update.remove("turnSeconds");
         if (state == null || state.optInt("round") != update.optInt("round")) {
             latestPlaced = -1;
             focusPlaced = false;
@@ -761,6 +765,7 @@ public final class MainActivity extends Activity {
             rendered = key;
             refresh();
         }
+        updateTurnCountdown();
     }
 
     private void move(String name) {
@@ -770,6 +775,7 @@ public final class MainActivity extends Activity {
 
     private void refresh() {
         if (state == null) return;
+        turnCountdown = null;
         if (state.optBoolean("lobby")) {
             showReadyRoom();
             return;
@@ -792,6 +798,10 @@ public final class MainActivity extends Activity {
         counters.setGravity(Gravity.CENTER_VERTICAL);
         stat(counters, "第 " + state.optInt("round") + " 局");
         stat(counters, "牌堆 " + state.optInt("remaining"));
+        turnCountdown = label(counters, "", 14, GOLD);
+        turnCountdown.setGravity(Gravity.END | Gravity.CENTER_VERTICAL);
+        turnCountdown.setLayoutParams(new LinearLayout.LayoutParams(0, -2, 1));
+        updateTurnCountdown();
         renderSeats(seat, turn, phase);
         renderBoard();
 
@@ -838,6 +848,12 @@ public final class MainActivity extends Activity {
         }
         restoreScroll(handScroll, handX);
         restoreScroll(seatsScroll, seatsX);
+    }
+
+    private void updateTurnCountdown() {
+        if (turnCountdown == null) return;
+        turnCountdown.setText(turnSeconds < 0 ? "" : "剩余 " + turnSeconds + " 秒");
+        turnCountdown.setTextColor(turnSeconds >= 0 && turnSeconds <= 10 ? 0xffffa69d : GOLD);
     }
 
     private void showRecentMove() {

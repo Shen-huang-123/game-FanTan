@@ -18,7 +18,9 @@ import org.json.JSONObject;
 
 final class Room implements AutoCloseable {
     static final int PORT = 42707;
-    static final int PROTOCOL = 6;
+    static final int PROTOCOL = 7;
+    private static final long TURN_LIMIT_MS = 60_000;
+    private long timedWindow = -1, turnDueAt;
     private static final long COMPUTER_STEP_MS = 1050;
     private static final long COMPUTER_CARD_MS = 1250;
     private long computerDueAt, computerRevision = -1;
@@ -77,12 +79,14 @@ final class Room implements AutoCloseable {
         for (int i = 0; i < tokens.length; i++) roundNames[i] = displayName(i);
         game = new Game(totals, roundNames);
         computerRevision = -1;
+        timedWindow = -1;
         game.player = round % totals.length;
         round++;
         Arrays.fill(ready, false);
     }
 
     synchronized void tick(long now) {
+        checkTurnDeadline(now);
         if (closed || game == null || game.phase == Game.Phase.OVER || tokens[game.player] != null) {
             computerRevision = -1;
             return;
@@ -92,6 +96,26 @@ final class Room implements AutoCloseable {
         } else if (now >= computerDueAt) {
             game.playComputer();
             scheduleComputer(now);
+        }
+    }
+
+    static long clockMillis() {
+        return System.nanoTime() / 1_000_000;
+    }
+
+    void checkTurnDeadline(long now) {
+        if (closed || waiting()) return;
+        syncTurnDeadline(now);
+        if (tokens[game.player] != null && now >= turnDueAt) {
+            game.expireTurn();
+            syncTurnDeadline(now);
+        }
+    }
+
+    private void syncTurnDeadline(long now) {
+        if (timedWindow != game.turnWindow) {
+            timedWindow = game.turnWindow;
+            turnDueAt = now + TURN_LIMIT_MS;
         }
     }
 
@@ -136,6 +160,8 @@ final class Room implements AutoCloseable {
 
     private void apply(int seat, String action, int card, int expectedRound, long revision) throws JSONException {
         if (action.isEmpty()) return;
+        long now = clockMillis();
+        checkTurnDeadline(now);
         if (expectedRound == round && waiting()) {
             if (action.equals("ready") || action.equals("unready")) {
                 ready[seat] = action.equals("ready");
@@ -145,12 +171,14 @@ final class Room implements AutoCloseable {
                 if (seat != 0) throw new JSONException("请等待房主开局");
                 if (!canStart()) throw new JSONException("还有玩家未准备");
                 start();
+                syncTurnDeadline(now);
                 return;
             }
         }
         if (waiting() || expectedRound != round || revision != game.revision || !game.action(seat, action, card)) {
             throw new JSONException("牌局已更新或当前不能执行该操作");
         }
+        syncTurnDeadline(now);
     }
 
     private synchronized JSONObject request(JSONObject command) throws JSONException {
@@ -199,6 +227,11 @@ final class Room implements AutoCloseable {
                     .put("photo", photos[i]));
         }
         JSONObject state = game == null ? new JSONObject() : game.view(seat);
+        if (!closed && !waiting() && tokens[game.player] != null) {
+            long now = clockMillis();
+            syncTurnDeadline(now);
+            state.put("turnSeconds", Math.max(0, (turnDueAt - now + 999) / 1000));
+        }
         return state.put("protocol", PROTOCOL).put("seat", seat).put("capacity", tokens.length).put("joined", joined)
                 .put("round", round).put("lobby", game == null).put("online", online)
                 .put("members", members).put("canStart", canStart());
