@@ -71,10 +71,10 @@ final class LobbyArt {
         });
     }
 
-    static Drawable matchFelt(float density) {
+    static Drawable matchFelt(float density, boolean lanes) {
         return drawn(density, (canvas, paint, width, height) -> {
             Path edge = bezel(new RectF(1, 1, width - 1, height - 1), 13);
-            fill(paint, vertical(height, 0xe0134937, 0xe008281f));
+            fill(paint, vertical(height, 0xff123c2d, 0xff07251b));
             canvas.drawPath(edge, paint);
             stroke(paint, vertical(height, 0xffffdda2, 0xff8b693b, 0xffe3b873), 1.5f);
             canvas.drawPath(edge, paint);
@@ -82,10 +82,30 @@ final class LobbyArt {
             canvas.drawPath(bezel(new RectF(4, 4, width - 4, height - 4), 10), paint);
             color(paint, 0x24d9b77c);
             paint.setStrokeWidth(.6f);
-            for (int i = 1; i < 4; i++) {
+            if (lanes) for (int i = 1; i < 4; i++) {
                 float y = 7 + (height - 14) * i / 4;
                 canvas.drawLine(12, y, width - 12, y, paint);
             }
+            for (float x : new float[]{8, width - 8}) {
+                for (float y : new float[]{8, height - 8}) diamond(canvas, paint, x, y, 2.6f, GOLD);
+            }
+        });
+    }
+
+    static Drawable matchButton(float density, boolean primary) {
+        return drawn(density, (canvas, paint, width, height) -> {
+            RectF outline = new RectF(1, 2, width - 1, height - 3);
+            float radius = height * .45f;
+            fill(paint, primary ? vertical(height, 0xffbc3e39, 0xff802025, 0xff450f17)
+                    : vertical(height, 0xff245942, 0xff123b2a, 0xff071f18));
+            canvas.drawRoundRect(outline, radius, radius, paint);
+            stroke(paint, vertical(height, 0xffffe2a7, 0xff906039, 0xffefb978), 1.6f);
+            canvas.drawRoundRect(outline, radius, radius, paint);
+            outline.inset(3, 3);
+            stroke(paint, vertical(height, 0xaaffdfaa, 0x28ffdca0, 0x90ffd27e), .85f);
+            canvas.drawRoundRect(outline, radius, radius, paint);
+            diamond(canvas, paint, 10, height / 2, 2.6f, GOLD);
+            diamond(canvas, paint, width - 10, height / 2, 2.6f, GOLD);
         });
     }
 

@@ -139,14 +139,14 @@ public final class MainActivity extends Activity {
     }
 
     private void page() {
-        setContentView(scrollPage());
-    }
-
-    private ScrollView scrollPage() {
         if (immersive) {
             immersive = false;
             applySystemBars();
         }
+        setContentView(scrollPage());
+    }
+
+    private ScrollView scrollPage() {
         ScrollView scroll = new ScrollView(this);
         scroll.setFillViewport(true);
         scroll.setBackground(panel(0xff28191d, TABLE, Color.TRANSPARENT, 0));
@@ -888,43 +888,66 @@ public final class MainActivity extends Activity {
             return;
         }
         int handX = handScroll == null ? 0 : handScroll.getScrollX();
+        if (!immersive) {
+            immersive = true;
+            applySystemBars();
+        }
         ScrollView table = scrollPage();
         table.setBackground(null);
         content.setPadding(dp(10), 0, dp(10), dp(6));
         float density = getResources().getDisplayMetrics().density;
         int height = getResources().getConfiguration().screenHeightDp;
-        int banner = Math.max(60, Math.min(144, height * 16 / 100));
+        int banner = Math.max(106, Math.min(150, height * 18 / 100));
+        int footer = Math.max(13, Math.min(46, (height - 530) / 6));
         LinearLayout screen = new LinearLayout(this);
         screen.setOrientation(LinearLayout.VERTICAL);
         if (matchIllustration == null) {
             matchIllustration = BitmapFactory.decodeResource(getResources(), R.drawable.match_backdrop);
         }
-        screen.setBackground(LobbyArt.sceneBackdrop(density, matchIllustration, dp(banner), .19f));
+        screen.setBackground(LobbyArt.sceneBackdrop(density, matchIllustration, banner, .19f));
         screen.addView(table, new LinearLayout.LayoutParams(-1, 0, 1));
         LinearLayout controls = new LinearLayout(this);
         controls.setOrientation(LinearLayout.VERTICAL);
-        controls.setPadding(dp(10), 0, dp(10), dp(9));
+        controls.setPadding(dp(10), 0, dp(10), dp(footer));
         screen.addView(controls, new LinearLayout.LayoutParams(-1, -2));
         setContentView(screen);
-        LinearLayout title = row(content);
+        LinearLayout heading = new LinearLayout(this);
+        heading.setOrientation(LinearLayout.VERTICAL);
+        content.addView(heading, new LinearLayout.LayoutParams(-1, dp(banner)));
+        LinearLayout title = row(heading);
         title.setGravity(Gravity.TOP);
         title.setBaselineAligned(false);
         title.setPadding(0, dp(4), 0, 0);
-        title.setLayoutParams(new LinearLayout.LayoutParams(-1, dp(banner)));
-        TextView tableTitle = label(title, "贴7", 20, GOLD);
-        tableTitle.setTypeface(Typeface.DEFAULT, Typeface.BOLD);
-        tableTitle.setPadding(dp(9), 0, dp(9), 0);
+        title.setLayoutParams(new LinearLayout.LayoutParams(-1, 0, 1));
+        TextView tableTitle = label(title, "贴7", 26, GOLD);
+        tableTitle.setTypeface(Typeface.create("serif", Typeface.BOLD));
+        tableTitle.setPadding(dp(14), 0, dp(14), 0);
         tableTitle.setGravity(Gravity.CENTER);
         tableTitle.setLayoutParams(new LinearLayout.LayoutParams(-2, dp(42)));
         tableTitle.setBackground(LobbyArt.roomPlate(density, true));
-        stat(title, "第 " + state.optInt("round") + " 局");
-        stat(title, "牌堆 " + state.optInt("remaining"));
         View spacer = new View(this);
         title.addView(spacer, new LinearLayout.LayoutParams(0, 1, 1));
         Button exit = button(title, "退出", false, this::leave);
         exit.setMinHeight(0);
         exit.getLayoutParams().height = dp(44);
         exit.setBackground(menuRipple(LobbyArt.roomPlate(density, false)));
+        exit.setCompoundDrawables(lobbyIcon(LobbyArt.Symbol.BACK, 15), null, null, null);
+        LinearLayout counters = row(heading);
+        counters.setPadding(0, 0, 0, dp(7));
+        stat(counters, "第 " + state.optInt("round") + " 局");
+        stat(counters, "牌堆 " + state.optInt("remaining"));
+        if (Build.VERSION.SDK_INT >= 28) {
+            screen.setOnApplyWindowInsetsListener((view, insets) -> {
+                DisplayCutout cutout = insets.getDisplayCutout();
+                int left = cutout == null ? 0 : cutout.getSafeInsetLeft();
+                int right = cutout == null ? 0 : cutout.getSafeInsetRight();
+                title.setPadding(0, dp(4) + (cutout == null ? 0 : cutout.getSafeInsetTop()), 0, 0);
+                screen.setPadding(left, 0, right, 0);
+                controls.setPadding(dp(10), 0, dp(10), Math.max(dp(footer),
+                        cutout == null ? 0 : cutout.getSafeInsetBottom()));
+                return insets;
+            });
+        }
         if (disconnected) label(content, "连接中断 · 正在重连", 14, 0xffffbd80);
 
         int seat = state.optInt("seat"), turn = state.optInt("turn");
@@ -934,11 +957,18 @@ public final class MainActivity extends Activity {
 
         if (!phase.equals("OVER")) showRecentMove(controls);
 
-        TextView handTitle = label(controls, "你的手牌", 12, GOLD);
-        handTitle.setPadding(dp(3), dp(2), 0, 0);
+        LinearLayout handPanel = new LinearLayout(this);
+        handPanel.setOrientation(LinearLayout.VERTICAL);
+        handPanel.setPadding(dp(3), 0, dp(3), dp(3));
+        handPanel.setBackground(LobbyArt.matchFelt(density, false));
+        controls.addView(handPanel);
+        TextView handTitle = label(handPanel, "你的手牌", 12, INK);
+        handTitle.setPadding(dp(10), dp(2), dp(10), dp(2));
+        handTitle.setLayoutParams(new LinearLayout.LayoutParams(-2, -2));
+        handTitle.setBackground(LobbyArt.roomPlate(density, true));
         JSONArray hand = state.optJSONArray("hand");
         JSONArray legal = state.optJSONArray("placeable");
-        handScroll = scroller(controls);
+        handScroll = scroller(handPanel);
         LinearLayout handRow = new LinearLayout(this);
         handRow.setBaselineAligned(false);
         handRow.setPadding(dp(2), dp(5), dp(2), dp(3));
@@ -980,11 +1010,13 @@ public final class MainActivity extends Activity {
         section.setGravity(Gravity.CENTER_VERTICAL);
         section.setBaselineAligned(false);
         section.setPadding(dp(8), dp(2), dp(8), dp(2));
-        section.setBackground(LobbyArt.roomPlate(getResources().getDisplayMetrics().density, false));
+        section.setBackground(LobbyArt.matchFelt(getResources().getDisplayMetrics().density, false));
         LinearLayout discardSlot = new LinearLayout(this);
         discardSlot.setGravity(Gravity.CENTER_VERTICAL);
         section.addView(discardSlot, new LinearLayout.LayoutParams(dp(88), -2));
-        label(discardSlot, "弃牌", 11, GOLD).setPadding(0, 0, dp(5), 0);
+        TextView discardTitle = label(discardSlot, "弃牌", 11, INK);
+        discardTitle.setPadding(dp(5), dp(2), dp(5), dp(2));
+        discardTitle.setBackground(LobbyArt.roomPlate(getResources().getDisplayMetrics().density, true));
         int discard = state.optInt("discard", -1);
         if (discard >= 0) card(discardSlot, discard, false, false, true);
         else label(discardSlot, "—", 18, MUTED);
@@ -1254,7 +1286,7 @@ public final class MainActivity extends Activity {
         LinearLayout felt = new LinearLayout(this);
         felt.setOrientation(LinearLayout.VERTICAL);
         felt.setPadding(dp(7), dp(7), dp(7), dp(7));
-        felt.setBackground(LobbyArt.matchFelt(getResources().getDisplayMetrics().density));
+        felt.setBackground(LobbyArt.matchFelt(getResources().getDisplayMetrics().density, true));
         content.addView(felt, new LinearLayout.LayoutParams(-1, -2));
         JSONArray board = state.optJSONArray("board");
         JSONArray legal = disconnected ? null : state.optJSONArray("placeable");
@@ -1336,7 +1368,10 @@ public final class MainActivity extends Activity {
         LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(0, dp(49), 1);
         params.setMargins(dp(2), 0, dp(2), 0);
         control.setLayoutParams(params);
-        control.setBackground(menuRipple(LobbyArt.roomPlate(getResources().getDisplayMetrics().density, primary)));
+        control.setBackground(menuRipple(LobbyArt.matchButton(getResources().getDisplayMetrics().density, primary)));
+        if (title.equals("摸牌")) {
+            control.setCompoundDrawables(lobbyIcon(LobbyArt.Symbol.CARDS, 20), null, null, null);
+        }
     }
 
     private boolean containsCard(JSONArray cards, int card) {
