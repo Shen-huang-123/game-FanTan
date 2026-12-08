@@ -164,6 +164,21 @@ final class LobbyArt {
         });
     }
 
+    static Drawable handMark(float density, boolean placeable, boolean drawn) {
+        return drawn(density, (canvas, paint, width, height) -> {
+            if (placeable) diamond(canvas, paint, 7, 7, 3.25f, 0xff17775c);
+            if (drawn) {
+                color(paint, 0xff943748);
+                canvas.drawRoundRect(new RectF(width - 17, 3, width - 3, 15), 3, 3, paint);
+                color(paint, INK);
+                paint.setTextAlign(Paint.Align.CENTER);
+                paint.setTextSize(8);
+                canvas.drawText("新", width - 10, 12, paint);
+                paint.setTextAlign(Paint.Align.LEFT);
+            }
+        });
+    }
+
     static Drawable matchButton(float density, boolean primary) {
         return drawn(density, (canvas, paint, width, height) -> {
             RectF outline = new RectF(1, 2, width - 1, height - 3);

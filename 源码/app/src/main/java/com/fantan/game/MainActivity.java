@@ -90,6 +90,9 @@ public final class MainActivity extends Activity {
     private boolean submittingMove;
     private TextView phaseStatus;
     private int count = 4, selected = -1, session, latestPlaced = -1;
+    private int latestDrawn = -1;
+    private long drawnUntil;
+    private boolean revealDrawn;
     private boolean animatePlacement;
     private JSONObject claimEffect;
     private long claimStartedAt;
@@ -334,10 +337,33 @@ public final class MainActivity extends Activity {
         submittingMove = false;
         selected = -1;
         latestPlaced = -1;
+        latestDrawn = -1;
+        revealDrawn = false;
         busy = disconnected = false;
         rendered = "";
         handScroll = null;
         showMenu();
+    }
+
+    private void requestLeave() {
+        if (state != null && state.has("standings")) {
+            leave();
+            return;
+        }
+        if (room != null && state != null && !state.optBoolean("online")) {
+            boolean saved = !state.optBoolean("lobby");
+            leave();
+            if (saved && playPreferences().contains("soloSave")) toast("单机进度已保存");
+            return;
+        }
+        boolean closing = room != null;
+        String title = closing ? "关闭房间" : "离开房间";
+        new AlertDialog.Builder(this).setTitle(title)
+                .setMessage(closing ? "关闭后，本房间的其他玩家将断开连接。"
+                        : "离开后，这场牌局的原座位将不再保留。")
+                .setNegativeButton("取消", null)
+                .setPositiveButton(title, (dialog, which) -> leave())
+                .show();
     }
 
     private void showMenu() {
@@ -1100,7 +1126,8 @@ public final class MainActivity extends Activity {
         modes.setOnCheckedChangeListener((group, selected) -> getSharedPreferences("profile", MODE_PRIVATE)
                 .edit().putBoolean("fastComputers", selected == fast.getId()).apply());
         label(settings, "应用到之后创建的房间和单机牌局。", 12, MUTED);
-        label(settings, "对局反馈", 15, GOLD);
+        label(settings, "牌桌与反馈", 15, GOLD);
+        addFeedbackSwitch(settings, "大牌面", "largeCards", false);
         addFeedbackSwitch(settings, "对局音效", "sound", true);
         addFeedbackSwitch(settings, "轻震动", "haptics", false);
         new AlertDialog.Builder(this).setTitle("设置").setView(settings)
@@ -1235,16 +1262,21 @@ public final class MainActivity extends Activity {
                 || state.optInt("undoRemaining") != update.optInt("undoRemaining"));
         if (newUndoResult) toast(undoResult);
         if (state == null || state.optInt("round") != update.optInt("round")) {
+            latestDrawn = -1;
+            revealDrawn = false;
             claimEffect = null;
             latestPlaced = -1;
             animatePlacement = false;
             handScroll = null;
         } else if (newUndoResult && undoResult.equals("全票通过，已回档")) {
+            latestDrawn = -1;
+            revealDrawn = false;
             claimEffect = null;
             latestPlaced = -1;
             animatePlacement = false;
             selected = -1;
         } else if (update.has("board") && state.has("board")) {
+            findDrawnCard(update);
             JSONArray history = update.optJSONArray("history");
             if (history != null) for (int i = history.length() - 1; i >= 0; i--) {
                 JSONObject event = history.optJSONObject(i);
@@ -1288,6 +1320,28 @@ public final class MainActivity extends Activity {
         }
         updateTurnCountdown();
         updateVoteCountdown();
+    }
+
+    private void findDrawnCard(JSONObject update) {
+        JSONArray before = state.optJSONArray("hand"), after = update.optJSONArray("hand");
+        if (before == null || after == null || after.length() != before.length() + 1) return;
+        JSONArray events = update.optJSONArray("history");
+        if (events == null) return;
+        for (int i = events.length() - 1; i >= 0; i--) {
+            JSONObject event = events.optJSONObject(i);
+            if (event.optLong("moveRevision", -1) <= state.optLong("revision", -1)) return;
+            String kind = event.optString("moveKind");
+            if (event.optInt("moveSeat") != update.optInt("seat")
+                    || (!kind.equals("draw") && !kind.equals("bonusDraw"))) continue;
+            for (int j = 0; j < after.length(); j++) {
+                int card = after.optInt(j);
+                if (containsCard(before, card)) continue;
+                latestDrawn = card;
+                drawnUntil = SystemClock.uptimeMillis() + 2400;
+                revealDrawn = true;
+                return;
+            }
+        }
     }
 
     private void playEventFeedback(JSONObject update) {
@@ -1395,7 +1449,7 @@ public final class MainActivity extends Activity {
             toggle.setEnabled(!disconnected && !voting);
             styleMatchToolbar(toggle, density, delegated);
         }
-        Button exit = button(title, "退出", false, this::leave);
+        Button exit = button(title, "退出", false, this::requestLeave);
         exit.setMinHeight(0);
         exit.getLayoutParams().height = dp(44);
         styleMatchToolbar(exit, density, false);
@@ -1428,12 +1482,15 @@ public final class MainActivity extends Activity {
 
         int seat = state.optInt("seat"), turn = state.optInt("turn");
         boolean settled = phase.equals("OVER");
+        boolean large = playPreferences().getBoolean("largeCards", false);
         boolean animate = animatePlacement && LobbyMotion.animationsEnabled(this);
         animatePlacement = false;
         if (settled) showSettlement();
         else {
             renderSeats(seat, turn, phase);
-            renderBoard(Math.max(34, Math.min(72, height / (height < 670 ? 14 : 12))), animate);
+            int rowHeight = height / (height < 670 ? 14 : 12);
+            if (large && height < 670) rowHeight -= 4;
+            renderBoard(Math.max(34, Math.min(72, rowHeight)), animate);
             showRecentMove(controls);
             showPhaseStatus(controls, seat, turn, phase, voting, delegated);
         }
@@ -1449,6 +1506,14 @@ public final class MainActivity extends Activity {
         handTitle.setPadding(dp(10), dp(2), dp(10), dp(2));
         handTitle.setLayoutParams(new LinearLayout.LayoutParams(-2, -2));
         handTitle.setBackground(LobbyArt.roomPlate(density, true));
+        JSONObject me = state.optJSONArray("players").optJSONObject(seat);
+        Button score = button(handHeader, me.optInt("score") + " 分", false, this::showHandScore);
+        score.setTextSize(12);
+        score.setTextColor(GOLD);
+        score.setPadding(dp(8), 0, dp(8), 0);
+        score.setLayoutParams(new LinearLayout.LayoutParams(-2, dp(29)));
+        score.setContentDescription("手牌 " + me.optInt("score") + " 分，查看计分明细");
+        score.setBackground(menuRipple(LobbyArt.matchToolbarButton(density, false)));
         handHeader.addView(new View(this), new LinearLayout.LayoutParams(0, 1, 1));
         boolean byRank = playPreferences().getBoolean("sortHandByRank", false);
         Button sort = button(handHeader, byRank ? "按点数" : "按花色", false, () -> {
@@ -1472,13 +1537,28 @@ public final class MainActivity extends Activity {
         handRow.setPadding(dp(2), dp(5), dp(2), dp(3));
         handScroll.addView(handRow);
         boolean yourTurn = seat == turn && !disconnected && !delegated && !voting;
+        TextView drawnTile = null;
+        long drawTimeLeft = drawnUntil - SystemClock.uptimeMillis();
         for (int card : sorted) {
             boolean placeable = containsCard(legal, card);
             boolean selectable = yourTurn && (phase.equals("PLAY") || phase.equals("READY") && placeable);
             TextView tile = card(handRow, card, true, selectable, selectable && placeable);
             int width = getResources().getConfiguration().screenWidthDp;
-            tile.getLayoutParams().width = dp(Math.max(37, Math.min(56, (width - 24) / 7 - 4)));
-            tile.getLayoutParams().height = dp(height < 640 ? 55 : 65);
+            tile.getLayoutParams().width = dp(large ? 55 : Math.max(37, Math.min(56, (width - 24) / 7 - 4)));
+            tile.getLayoutParams().height = dp(large ? height < 670 ? 62 : 74 : height < 640 ? 55 : 65);
+            if (large) tile.setTextSize(21);
+            boolean canAttach = selectable && placeable;
+            boolean newCard = card == latestDrawn && drawTimeLeft > 0;
+            if (canAttach || newCard) tile.setForeground(LobbyArt.handMark(density, canAttach, newCard));
+            if (newCard) {
+                drawnTile = tile;
+                tile.postDelayed(() -> tile.setForeground(canAttach ? LobbyArt.handMark(density, true, false) : null),
+                        drawTimeLeft);
+            }
+            if (Build.VERSION.SDK_INT >= 30) {
+                String status = selectable && selected == card ? "已选中" : canAttach ? "可贴牌" : "";
+                tile.setStateDescription(newCard ? (status.isEmpty() ? "新摸的牌" : status + "，新摸的牌") : status);
+            }
         }
 
         if (settled) {
@@ -1490,6 +1570,18 @@ public final class MainActivity extends Activity {
         }
 
         restoreScroll(handScroll, handX);
+        if (revealDrawn && drawnTile != null) {
+            TextView tile = drawnTile;
+            HorizontalScrollView scroll = handScroll;
+            scroll.post(() -> {
+                if (tile.getRight() > scroll.getScrollX() + scroll.getWidth()) {
+                    scroll.scrollTo(tile.getRight() - scroll.getWidth() + dp(4), 0);
+                } else if (tile.getLeft() < scroll.getScrollX()) {
+                    scroll.scrollTo(tile.getLeft(), 0);
+                }
+            });
+            revealDrawn = false;
+        }
         if (claimEffect != null) {
             String actor = state.optJSONArray("members").optJSONObject(claimEffect.optInt("moveSeat")).optString("name");
             showClaimEffect(actor, claimEffect.optString("moveKind"), claimEffect.optInt("moveCard"), claimStartedAt);
@@ -1977,7 +2069,7 @@ public final class MainActivity extends Activity {
         title.setBackground(LobbyArt.heading(density));
         title.setLayoutParams(new LinearLayout.LayoutParams(dp(150), dp(52)));
         header.addView(new View(this), new LinearLayout.LayoutParams(0, 1, 1));
-        Button exit = button(header, "退出", false, this::leave);
+        Button exit = button(header, "退出", false, this::requestLeave);
         exit.setTextColor(GOLD);
         exit.setTextSize(13);
         exit.setBackground(menuRipple(LobbyArt.roomPlate(density, false)));
@@ -2326,7 +2418,7 @@ public final class MainActivity extends Activity {
     private void toast(String message) { Toast.makeText(this, message, Toast.LENGTH_SHORT).show(); }
 
     @Override public void onBackPressed() {
-        if (room != null || host != null) leave();
+        if (room != null || host != null) requestLeave();
         else if (endgame != null) showChallenges();
         else if (practice != null) showRules();
         else if (rulesVisible) showMenu();
