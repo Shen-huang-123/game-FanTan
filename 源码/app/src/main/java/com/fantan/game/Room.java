@@ -18,7 +18,7 @@ import org.json.JSONObject;
 
 final class Room implements AutoCloseable {
     static final int PORT = 42707;
-    static final int PROTOCOL = 7;
+    static final int PROTOCOL = 8;
     private static final long TURN_LIMIT_MS = 60_000;
     private long timedWindow = -1, turnDueAt;
     private static final long COMPUTER_STEP_MS = 1050;
@@ -33,6 +33,7 @@ final class Room implements AutoCloseable {
     private final String[] photos;
     private final int[] avatars;
     private final boolean[] ready;
+    private final boolean[] delegated;
     private final int[] totals;
     private final boolean online;
     private ServerSocket listener;
@@ -48,6 +49,7 @@ final class Room implements AutoCloseable {
         photos = new String[count];
         avatars = new int[count];
         ready = new boolean[count];
+        delegated = new boolean[count];
         tokens[0] = UUID.randomUUID().toString();
         if (online) {
             listener = new ServerSocket();
@@ -83,18 +85,23 @@ final class Room implements AutoCloseable {
         game.player = round % totals.length;
         round++;
         Arrays.fill(ready, false);
+        Arrays.fill(delegated, false);
+    }
+
+    private boolean automated(int seat) {
+        return tokens[seat] == null || delegated[seat];
     }
 
     synchronized void tick(long now) {
         checkTurnDeadline(now);
-        if (closed || game == null || game.phase == Game.Phase.OVER || tokens[game.player] != null) {
+        if (closed || waiting() || !automated(game.player)) {
             computerRevision = -1;
             return;
         }
         if (computerRevision != game.revision) {
             scheduleComputer(now);
         } else if (now >= computerDueAt) {
-            game.playComputer();
+            game.playComputer(tokens[game.player] == null);
             scheduleComputer(now);
         }
     }
@@ -106,7 +113,7 @@ final class Room implements AutoCloseable {
     void checkTurnDeadline(long now) {
         if (closed || waiting()) return;
         syncTurnDeadline(now);
-        if (tokens[game.player] != null && now >= turnDueAt) {
+        if (!automated(game.player) && now >= turnDueAt) {
             game.expireTurn();
             syncTurnDeadline(now);
         }
@@ -175,7 +182,23 @@ final class Room implements AutoCloseable {
                 return;
             }
         }
-        if (waiting() || expectedRound != round || revision != game.revision || !game.action(seat, action, card)) {
+        if (!waiting() && expectedRound == round && (action.equals("delegate") || action.equals("resume"))) {
+            boolean enabled = action.equals("delegate");
+            if (delegated[seat] != enabled) {
+                delegated[seat] = enabled;
+                long previousRevision = game.revision++;
+                if (game.player == seat) {
+                    computerRevision = -1;
+                    timedWindow = -1;
+                    syncTurnDeadline(now);
+                } else if (computerRevision == previousRevision) {
+                    computerRevision = game.revision;
+                }
+            }
+            return;
+        }
+        if (waiting() || expectedRound != round || delegated[seat]
+                || revision != game.revision || !game.action(seat, action, card)) {
             throw new JSONException("牌局已更新或当前不能执行该操作");
         }
         syncTurnDeadline(now);
@@ -204,6 +227,7 @@ final class Room implements AutoCloseable {
             avatars[seat] = 0;
             photos[seat] = null;
             ready[seat] = false;
+            delegated[seat] = false;
             return new JSONObject().put("protocol", PROTOCOL);
         }
         if (waiting() && command.has("name")) {
@@ -223,11 +247,12 @@ final class Room implements AutoCloseable {
             if (!computer) joined++;
             members.put(new JSONObject().put("name", displayName(i))
                     .put("avatar", computer ? 1 + (i - 1) % (AVATARS - 1) : avatars[i])
-                    .put("computer", computer).put("ready", computer || ready[i])
+                    .put("computer", computer).put("delegated", !waiting() && delegated[i])
+                    .put("ready", computer || ready[i])
                     .put("photo", photos[i]));
         }
         JSONObject state = game == null ? new JSONObject() : game.view(seat);
-        if (!closed && !waiting() && tokens[game.player] != null) {
+        if (!closed && !waiting() && !automated(game.player)) {
             long now = clockMillis();
             syncTurnDeadline(now);
             state.put("turnSeconds", Math.max(0, (turnDueAt - now + 999) / 1000));

@@ -76,7 +76,7 @@ public final class MainActivity extends Activity {
     private String nickname, defaultNickname, photo;
     private int avatar;
     private ValueCallback<String> photoCallback;
-    private String pendingReady;
+    private String pendingToggle;
     private int pendingRound;
     private int count = 4, selected = -1, session, latestPlaced = -1;
     private boolean busy, disconnected, immersive;
@@ -267,7 +267,7 @@ public final class MainActivity extends Activity {
         room = null;
         host = token = null;
         state = null;
-        pendingReady = null;
+        pendingToggle = null;
         selected = -1;
         latestPlaced = -1;
         busy = disconnected = false;
@@ -789,8 +789,8 @@ public final class MainActivity extends Activity {
 
     private void remote(boolean join, String move) {
         if (busy) {
-            if (move.equals("ready") || move.equals("unready")) {
-                pendingReady = move;
+            if (move.equals("ready") || move.equals("unready") || move.equals("delegate") || move.equals("resume")) {
+                pendingToggle = move;
                 pendingRound = state.optInt("round");
             }
             return;
@@ -834,11 +834,12 @@ public final class MainActivity extends Activity {
                     disconnected = true;
                     refresh();
                 }
-                if (pendingReady != null && !disconnected && state != null) {
-                    String pending = pendingReady;
-                    pendingReady = null;
-                    if (state.optInt("round") == pendingRound
-                            && (state.optBoolean("lobby") || state.optString("phase").equals("OVER"))) {
+                if (pendingToggle != null && !disconnected && state != null) {
+                    String pending = pendingToggle;
+                    pendingToggle = null;
+                    boolean waiting = state.optBoolean("lobby") || state.optString("phase").equals("OVER");
+                    boolean readiness = pending.equals("ready") || pending.equals("unready");
+                    if (state.optInt("round") == pendingRound && waiting == readiness) {
                         remote(false, pending);
                     }
                 }
@@ -863,6 +864,7 @@ public final class MainActivity extends Activity {
         }
         if (state != null && (state.optInt("round") != update.optInt("round")
                 || state.optInt("turn") != update.optInt("turn")
+                || isDelegated(state) != isDelegated(update)
                 || !state.optString("phase").equals(update.optString("phase"))
                 || !state.optString("hand").equals(update.optString("hand")))) selected = -1;
         state = update;
@@ -877,6 +879,10 @@ public final class MainActivity extends Activity {
     private void move(String name) {
         if (room != null) local(name);
         else remote(false, name);
+    }
+
+    private boolean isDelegated(JSONObject snapshot) {
+        return snapshot.optJSONArray("members").optJSONObject(snapshot.optInt("seat")).optBoolean("delegated");
     }
 
     private void refresh() {
@@ -927,6 +933,15 @@ public final class MainActivity extends Activity {
         tableTitle.setBackground(LobbyArt.roomPlate(density, true));
         View spacer = new View(this);
         title.addView(spacer, new LinearLayout.LayoutParams(0, 1, 1));
+        String phase = state.optString("phase");
+        boolean delegated = isDelegated(state);
+        if (!phase.equals("OVER")) {
+            Button toggle = button(title, delegated ? "取消托管" : "托管", delegated,
+                    () -> move(delegated ? "resume" : "delegate"));
+            toggle.getLayoutParams().height = dp(44);
+            toggle.setEnabled(!disconnected);
+            toggle.setBackground(menuRipple(LobbyArt.roomPlate(density, delegated)));
+        }
         Button exit = button(title, "退出", false, this::leave);
         exit.setMinHeight(0);
         exit.getLayoutParams().height = dp(44);
@@ -951,7 +966,6 @@ public final class MainActivity extends Activity {
         if (disconnected) label(content, "连接中断 · 正在重连", 14, 0xffffbd80);
 
         int seat = state.optInt("seat"), turn = state.optInt("turn");
-        String phase = state.optString("phase");
         renderSeats(seat, turn, phase);
         renderBoard(Math.max(34, Math.min(72, height / (height < 640 ? 14 : 12))));
 
@@ -973,7 +987,7 @@ public final class MainActivity extends Activity {
         handRow.setBaselineAligned(false);
         handRow.setPadding(dp(2), dp(5), dp(2), dp(3));
         handScroll.addView(handRow);
-        boolean selectable = phase.equals("PLAY") && seat == turn && !disconnected;
+        boolean selectable = phase.equals("PLAY") && seat == turn && !disconnected && !delegated;
         for (int i = 0; i < hand.length(); i++) {
             int card = hand.optInt(i);
             TextView tile = card(handRow, card, true, selectable, selectable && containsCard(legal, card));
@@ -986,6 +1000,9 @@ public final class MainActivity extends Activity {
             showSettlement();
             readyControls(controls, false);
             table.post(() -> table.fullScroll(View.FOCUS_DOWN));
+        } else if (delegated) {
+            TextView notice = label(controls, "托管中 · 电脑代打，点击上方可接回", 13, GOLD);
+            notice.setGravity(Gravity.CENTER);
         } else if (seat == turn && !disconnected) {
             actions(controls, phase);
         } else {
@@ -1265,16 +1282,17 @@ public final class MainActivity extends Activity {
             stats.setPadding(0, 0, 0, 0);
             stats.setGravity(Gravity.CENTER);
             stats.setContentDescription(details + "，累计 " + player.optInt("total") + " 点");
+            boolean delegated = member.optBoolean("delegated");
             String status = phase.equals("OVER") ? member.optBoolean("ready") ? "已准备" : "未准备"
-                    : "累计 " + player.optInt("total");
+                    : delegated ? "托管中" : "累计 " + player.optInt("total");
             TextView time = label(badge, status, 9, MUTED);
             time.setPadding(0, 0, 0, 0);
             time.setGravity(Gravity.CENTER);
             ProgressBar progress = new ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal);
             progress.setMax(60);
-            progress.setVisibility(active ? View.VISIBLE : View.INVISIBLE);
+            progress.setVisibility(active && !delegated ? View.VISIBLE : View.INVISIBLE);
             badge.addView(progress, new LinearLayout.LayoutParams(-1, dp(5)));
-            if (active) {
+            if (active && !delegated) {
                 turnCountdown = time;
                 turnProgress = progress;
                 updateTurnCountdown();
@@ -1289,7 +1307,7 @@ public final class MainActivity extends Activity {
         felt.setBackground(LobbyArt.matchFelt(getResources().getDisplayMetrics().density, true));
         content.addView(felt, new LinearLayout.LayoutParams(-1, -2));
         JSONArray board = state.optJSONArray("board");
-        JSONArray legal = disconnected ? null : state.optJSONArray("placeable");
+        JSONArray legal = disconnected || isDelegated(state) ? null : state.optJSONArray("placeable");
         for (int suit = 0; suit < 4; suit++) {
             JSONArray cards = board.optJSONArray(suit);
             LinearLayout line = row(felt);

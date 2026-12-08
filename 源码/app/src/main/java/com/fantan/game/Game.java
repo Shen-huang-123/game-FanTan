@@ -265,11 +265,11 @@ final class Game {
         if (!hand.isEmpty()) action(seat, "place", hand.get(0));
     }
 
-    void playComputer() {
+    void playComputer(boolean canCallStop) {
         List<Integer> hand = hands.get(player);
         switch (phase) {
             case READY:
-                action(player, score(hand) <= 8 ? "stop" : "draw", -1);
+                action(player, canCallStop && score(hand) <= 8 ? "stop" : "draw", -1);
                 break;
             case PLAY:
                 Integer best = null;
