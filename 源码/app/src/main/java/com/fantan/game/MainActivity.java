@@ -72,6 +72,7 @@ public final class MainActivity extends Activity {
     private final Bitmap[] portraits = new Bitmap[PORTRAIT_RESOURCES.length];
     private final LruCache<String, Bitmap> avatarCache = new LruCache<>(12);
     private Room room;
+    private NearbyRooms advertisedRoom, roomBrowser;
     private JSONObject state;
     private String host, token, rendered = "";
     private String nickname, defaultNickname, photo;
@@ -259,6 +260,8 @@ public final class MainActivity extends Activity {
 
     private void leave() {
         session++;
+        if (advertisedRoom != null) advertisedRoom.close();
+        advertisedRoom = null;
         if (room != null) room.close();
         if (host != null && token != null) {
             String address = host, ticket = token;
@@ -735,6 +738,46 @@ public final class MainActivity extends Activity {
     }
 
     private void showJoin() {
+        if (busy || roomBrowser != null) return;
+        LinearLayout body = new LinearLayout(this);
+        body.setOrientation(LinearLayout.VERTICAL);
+        body.setPadding(dp(16), dp(8), dp(16), dp(8));
+        TextView status = label(body, "正在查找同一 Wi-Fi 下的房间…", 14, MUTED);
+        ScrollView scroll = new ScrollView(this);
+        body.addView(scroll, new LinearLayout.LayoutParams(-1, dp(210)));
+        LinearLayout list = new LinearLayout(this);
+        list.setOrientation(LinearLayout.VERTICAL);
+        scroll.addView(list);
+        AlertDialog dialog = new AlertDialog.Builder(this).setTitle("附近房间").setView(body)
+                .setNegativeButton("取消", null).setNeutralButton("手填 IP", (d, which) -> showManualJoin())
+                .create();
+        NearbyRooms browser = new NearbyRooms(this);
+        roomBrowser = browser;
+        dialog.setOnDismissListener(d -> {
+            browser.close();
+            if (roomBrowser == browser) roomBrowser = null;
+        });
+        dialog.show();
+        browser.browse(rooms -> {
+            if (!dialog.isShowing()) return;
+            list.removeAllViews();
+            status.setText(rooms.isEmpty() ? "暂未找到房间，仍在查找…" : "选择要加入的房间");
+            for (String address : rooms.keySet()) {
+                JSONObject info = rooms.get(address);
+                int joined = info.optInt("joined"), capacity = info.optInt("capacity");
+                boolean started = info.optBoolean("started");
+                boolean full = joined >= capacity;
+                String stage = started ? "已开局" : full ? "已满" : "待开局";
+                Button entry = button(list, info.optString("name") + " · " + joined + "/" + capacity + " · " + stage,
+                        !started && !full, () -> joinAddress(address, dialog));
+                entry.setEnabled(!started && !full);
+                entry.setLayoutParams(new LinearLayout.LayoutParams(-1, dp(52)));
+                if (!entry.isEnabled()) entry.setAlpha(.65f);
+            }
+        }, () -> status.setText("附近房间暂不可用，可手填房主 IP"));
+    }
+
+    private void showManualJoin() {
         if (busy) return;
         EditText input = new EditText(this);
         input.setSingleLine(true);
@@ -753,12 +796,17 @@ public final class MainActivity extends Activity {
                 input.setError("请输入房主的 IPv4 地址");
                 return;
             }
-            host = address;
-            token = UUID.randomUUID().toString();
-            dialog.dismiss();
-            remote(true, "");
+            joinAddress(address, dialog);
         }));
         dialog.show();
+    }
+
+    private void joinAddress(String address, AlertDialog dialog) {
+        if (busy) return;
+        host = address;
+        token = UUID.randomUUID().toString();
+        dialog.dismiss();
+        remote(true, "");
     }
 
     private boolean validAddress(String address) {
@@ -775,6 +823,10 @@ public final class MainActivity extends Activity {
         try {
             room = new Room(count, online);
             local("");
+            if (online) {
+                advertisedRoom = new NearbyRooms(this);
+                advertisedRoom.advertise();
+            }
         } catch (Exception error) {
             toast("无法创建房间：" + error.getMessage());
         }
@@ -1661,6 +1713,8 @@ public final class MainActivity extends Activity {
 
     @Override public void onDestroy() {
         session++;
+        if (advertisedRoom != null) advertisedRoom.close();
+        if (roomBrowser != null) roomBrowser.close();
         photoCallback = null;
         handler.removeCallbacks(pulse);
         if (room != null) room.close();

@@ -283,6 +283,12 @@ final class Room implements AutoCloseable {
     private synchronized JSONObject request(JSONObject command) throws JSONException {
         if (closed) throw new JSONException("房间已关闭");
         if (command.optInt("protocol") != PROTOCOL) throw new JSONException("请与房主使用同一版本");
+        if (command.optString("action").equals("describe")) {
+            int joined = 0;
+            for (String member : tokens) if (member != null) joined++;
+            return new JSONObject().put("protocol", PROTOCOL).put("name", displayName(0))
+                    .put("joined", joined).put("capacity", tokens.length).put("started", game != null);
+        }
         String token = command.getString("token");
         if (token.length() != 36) throw new JSONException("无效的玩家令牌");
         int seat = -1;
@@ -370,9 +376,18 @@ final class Room implements AutoCloseable {
     }
 
     static JSONObject exchange(String host, JSONObject request) throws IOException, JSONException {
+        return exchange(host, request, 1500, 2000);
+    }
+
+    static JSONObject describe(String host) throws IOException, JSONException {
+        return exchange(host, new JSONObject().put("protocol", PROTOCOL).put("action", "describe"), 450, 650);
+    }
+
+    private static JSONObject exchange(String host, JSONObject request, int connectTimeout, int readTimeout)
+            throws IOException, JSONException {
         try (Socket socket = new Socket()) {
-            socket.connect(new InetSocketAddress(host, PORT), 1500);
-            socket.setSoTimeout(2000);
+            socket.connect(new InetSocketAddress(host, PORT), connectTimeout);
+            socket.setSoTimeout(readTimeout);
             new DataOutputStream(socket.getOutputStream()).writeUTF(request.toString());
             return new JSONObject(new DataInputStream(socket.getInputStream()).readUTF());
         }
