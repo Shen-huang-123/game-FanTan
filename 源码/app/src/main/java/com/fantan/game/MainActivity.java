@@ -397,7 +397,19 @@ public final class MainActivity extends Activity {
         lobbyButton(menu, "单机开局", LobbyArt.Symbol.CARDS, true, this::startSolo);
         lobbyButton(menu, "创建局域网房间", LobbyArt.Symbol.HOST, false, () -> create(true));
         lobbyButton(menu, "加入局域网房间", LobbyArt.Symbol.JOIN, false, this::showJoin);
-        lobbyButton(menu, "玩法规则", LobbyArt.Symbol.CARDS, false, this::showRules);
+        LinearLayout tools = row(menu);
+        Button rules = lobbyButton(tools, "玩法规则", LobbyArt.Symbol.CARDS, false, this::showRules);
+        Button pace = lobbyButton(tools, fastComputers() ? "节奏：快速" : "节奏：标准",
+                LobbyArt.Symbol.EDIT, false, this::chooseComputerPace);
+        for (Button control : new Button[]{rules, pace}) {
+            LinearLayout.LayoutParams params = (LinearLayout.LayoutParams) control.getLayoutParams();
+            params.width = 0;
+            params.weight = 1;
+            params.setMargins(dp(2), dp(3), dp(2), dp(3));
+            control.setPadding(dp(10), 0, dp(10), 0);
+            control.setCompoundDrawablePadding(dp(4));
+            control.setTextSize(13);
+        }
         LinearLayout profileLine = row(menu);
         profileLine.setGravity(Gravity.CENTER_VERTICAL);
         profileLine.setBackground(LobbyArt.profile(density));
@@ -899,7 +911,7 @@ public final class MainActivity extends Activity {
     private void create(boolean online) {
         if (busy) return;
         try {
-            room = new Room(count, online);
+            room = new Room(count, online, fastComputers());
             local("");
             if (online) {
                 advertisedRoom = new NearbyRooms(this);
@@ -908,6 +920,22 @@ public final class MainActivity extends Activity {
         } catch (Exception error) {
             toast("无法创建房间：" + error.getMessage());
         }
+    }
+
+    private boolean fastComputers() {
+        return getSharedPreferences("profile", MODE_PRIVATE).getBoolean("fastComputers", false);
+    }
+
+    private void chooseComputerPace() {
+        new AlertDialog.Builder(this).setTitle("人机节奏")
+                .setSingleChoiceItems(new String[]{"标准 · 从容看清每一步", "快速 · 缩短普通出牌等待"},
+                        fastComputers() ? 1 : 0, (dialog, choice) -> {
+                            getSharedPreferences("profile", MODE_PRIVATE).edit()
+                                    .putBoolean("fastComputers", choice == 1).apply();
+                            dialog.dismiss();
+                            showMenu();
+                        })
+                .setNegativeButton("取消", null).show();
     }
 
     private void local(String move) {

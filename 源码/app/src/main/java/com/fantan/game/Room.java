@@ -45,6 +45,7 @@ final class Room implements AutoCloseable {
     private String undoResult = "";
     private final int[] totals;
     private final boolean online;
+    private final boolean fastComputers;
     private ServerSocket listener;
     private Game game;
     private JSONArray standings;
@@ -52,7 +53,12 @@ final class Room implements AutoCloseable {
     private boolean closed;
 
     Room(int count, boolean online) throws IOException {
+        this(count, online, false);
+    }
+
+    Room(int count, boolean online, boolean fastComputers) throws IOException {
         this.online = online;
+        this.fastComputers = fastComputers;
         totals = new int[count];
         tokens = new String[count];
         peerSeenAt = new long[count];
@@ -149,7 +155,12 @@ final class Room implements AutoCloseable {
 
     private void scheduleComputer(long now) {
         computerRevision = game.revision;
-        computerDueAt = now + (game.moveCard >= 0 ? COMPUTER_CARD_MS : COMPUTER_STEP_MS);
+        long delay = game.moveCard >= 0 ? COMPUTER_CARD_MS : COMPUTER_STEP_MS;
+        if (fastComputers) {
+            boolean claim = game.moveKind.equals("pair") || game.moveKind.equals("fourth");
+            delay = claim ? 1500 : game.moveCard >= 0 ? 650 : 450;
+        }
+        computerDueAt = now + delay;
     }
 
     synchronized JSONObject host(String action, int card, int expectedRound, long revision,
