@@ -46,6 +46,8 @@ final class Room implements AutoCloseable {
     private final int[] totals;
     private final boolean online;
     private final boolean fastComputers;
+    private String roomId = UUID.randomUUID().toString();
+    private long pausedAt = -1;
     private ServerSocket listener;
     private Game game;
     private JSONArray standings;
@@ -87,6 +89,50 @@ final class Room implements AutoCloseable {
         return game == null || game.phase == Game.Phase.OVER;
     }
 
+    synchronized void pauseSolo() {
+        if (!online && pausedAt < 0) pausedAt = clockMillis();
+    }
+
+    synchronized void resumeSolo() {
+        if (pausedAt < 0) return;
+        long offlineTime = clockMillis() - pausedAt;
+        turnDueAt += offlineTime;
+        computerDueAt += offlineTime;
+        pausedAt = -1;
+    }
+
+    synchronized JSONObject soloSave() throws JSONException {
+        if (online || game == null || standings != null) return null;
+        long now = pausedAt >= 0 ? pausedAt : clockMillis();
+        JSONObject save = new JSONObject().put("format", 1).put("id", roomId).put("round", round)
+                .put("fast", fastComputers).put("totals", new JSONArray(totals)).put("game", game.save())
+                .put("ready", ready[0]).put("delegated", delegated[0]).put("undoRequests", undoRequests)
+                .put("timeLeft", Math.max(0, turnDueAt - now)).put("avatar", avatars[0])
+                .put("name", names[0] == null ? "" : names[0]).put("photo", photos[0] == null ? "" : photos[0]);
+        if (undoPoints[0] != null) save.put("undo", undoPoints[0].save());
+        return save;
+    }
+
+    static Room restoreSolo(JSONObject save) throws IOException, JSONException {
+        JSONArray points = save.getJSONArray("totals");
+        if (save.getInt("format") != 1 || points.length() < 2 || points.length() > 6) {
+            throw new JSONException("存档格式不兼容");
+        }
+        Room room = new Room(points.length(), false, save.optBoolean("fast"));
+        room.roomId = save.getString("id");
+        room.round = save.getInt("round");
+        for (int i = 0; i < points.length(); i++) room.totals[i] = points.getInt(i);
+        room.game = new Game(save.getJSONObject("game"), room.totals);
+        room.ready[0] = save.getBoolean("ready");
+        room.delegated[0] = save.getBoolean("delegated");
+        room.undoRequests = save.getInt("undoRequests");
+        room.updateProfile(0, save.getString("name"), save.getInt("avatar"), save.getString("photo"));
+        room.timedWindow = room.game.turnWindow;
+        room.turnDueAt = clockMillis() + Math.max(0, Math.min(TURN_LIMIT_MS, save.getLong("timeLeft")));
+        if (save.has("undo")) room.undoPoints[0] = new Game(save.getJSONObject("undo"), room.totals);
+        return room;
+    }
+
     private boolean canStart() {
         if (closed || standings != null || !waiting()) return false;
         for (int i = 0; i < tokens.length; i++) {
@@ -116,6 +162,7 @@ final class Room implements AutoCloseable {
     }
 
     synchronized void tick(long now) {
+        if (pausedAt >= 0) return;
         if (undoRequester >= 0) {
             if (now >= voteDueAt) finishVote(now, "悔牌投票超时", false);
             return;
@@ -402,7 +449,7 @@ final class Room implements AutoCloseable {
         state.put("undoRequester", undoRequester).put("undoRemaining", UNDO_LIMIT - undoRequests)
                 .put("undoResult", undoResult)
                 .put("canUndo", !waiting() && undoRequester < 0 && undoRequests < UNDO_LIMIT && undoPoints[seat] != null);
-        return state.put("protocol", PROTOCOL).put("seat", seat).put("capacity", tokens.length).put("joined", joined)
+        return state.put("protocol", PROTOCOL).put("roomId", roomId).put("seat", seat).put("capacity", tokens.length).put("joined", joined)
                 .put("round", round).put("lobby", game == null).put("online", online)
                 .put("members", members).put("canStart", canStart());
     }

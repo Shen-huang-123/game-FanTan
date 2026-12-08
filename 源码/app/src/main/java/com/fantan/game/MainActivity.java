@@ -15,6 +15,8 @@ import android.os.Build;
 import android.os.Handler;
 import android.os.Looper;
 import android.os.SystemClock;
+import android.media.AudioManager;
+import android.media.ToneGenerator;
 import android.net.Uri;
 import android.provider.MediaStore;
 import android.graphics.Color;
@@ -29,6 +31,7 @@ import android.text.InputFilter;
 import android.text.TextUtils;
 import android.util.LruCache;
 import android.view.Gravity;
+import android.view.HapticFeedbackConstants;
 import android.view.View;
 import android.view.DisplayCutout;
 import android.view.Window;
@@ -43,6 +46,7 @@ import android.widget.ImageView;
 import android.widget.LinearLayout;
 import android.widget.ProgressBar;
 import android.widget.ScrollView;
+import android.widget.Switch;
 import android.widget.TextView;
 import android.widget.Toast;
 import android.webkit.ValueCallback;
@@ -72,6 +76,8 @@ public final class MainActivity extends Activity {
     private final Bitmap[] portraits = new Bitmap[PORTRAIT_RESOURCES.length];
     private final LruCache<String, Bitmap> avatarCache = new LruCache<>(12);
     private Room room;
+    private ToneGenerator feedbackTone;
+    private String savedSoloKey = "";
     private NearbyRooms advertisedRoom, roomBrowser;
     private JSONObject state;
     private String host, token, rendered = "";
@@ -130,11 +136,16 @@ public final class MainActivity extends Activity {
     @Override protected void onStart() {
         super.onStart();
         foreground = true;
+        if (room != null) room.resumeSolo();
         if (host != null && !busy) remote(false, "");
     }
 
     @Override protected void onStop() {
         foreground = false;
+        if (room != null) {
+            room.pauseSolo();
+            saveSolo();
+        }
         pendingToggle = null;
         if (host != null && state != null && !disconnected) {
             disconnected = true;
@@ -296,6 +307,7 @@ public final class MainActivity extends Activity {
 
     private void leave() {
         session++;
+        saveSolo();
         if (advertisedRoom != null) advertisedRoom.close();
         advertisedRoom = null;
         if (room != null) room.close();
@@ -311,6 +323,7 @@ public final class MainActivity extends Activity {
             });
         }
         room = null;
+        savedSoloKey = "";
         host = token = null;
         state = null;
         pendingToggle = null;
@@ -394,20 +407,23 @@ public final class MainActivity extends Activity {
             choice.setLayoutParams(params);
             choice.setPadding(0, 0, 0, dp(5));
         }
-        lobbyButton(menu, "单机开局", LobbyArt.Symbol.CARDS, true, this::startSolo);
+        boolean hasSave = playPreferences().contains("soloSave");
+        lobbyButton(menu, hasSave ? "继续上局" : "单机开局", LobbyArt.Symbol.CARDS, true,
+                hasSave ? this::offerResume : this::startSolo);
         lobbyButton(menu, "创建局域网房间", LobbyArt.Symbol.HOST, false, () -> create(true));
         lobbyButton(menu, "加入局域网房间", LobbyArt.Symbol.JOIN, false, this::showJoin);
         LinearLayout tools = row(menu);
         Button rules = lobbyButton(tools, "玩法规则", LobbyArt.Symbol.CARDS, false, this::showRules);
         Button pace = lobbyButton(tools, fastComputers() ? "节奏：快速" : "节奏：标准",
                 LobbyArt.Symbol.EDIT, false, this::chooseComputerPace);
-        for (Button control : new Button[]{rules, pace}) {
+        Button history = lobbyButton(tools, "战绩", LobbyArt.Symbol.CARDS, false, this::showSavedResults);
+        for (Button control : new Button[]{rules, pace, history}) {
             LinearLayout.LayoutParams params = (LinearLayout.LayoutParams) control.getLayoutParams();
             params.width = 0;
             params.weight = 1;
             params.setMargins(dp(2), dp(3), dp(2), dp(3));
             control.setPadding(dp(10), 0, dp(10), 0);
-            control.setCompoundDrawablePadding(dp(4));
+            control.setCompoundDrawables(null, null, null, null);
             control.setTextSize(13);
         }
         LinearLayout profileLine = row(menu);
@@ -912,6 +928,7 @@ public final class MainActivity extends Activity {
         if (busy) return;
         try {
             room = new Room(count, online, fastComputers());
+            savedSoloKey = "";
             local("");
             if (online) {
                 advertisedRoom = new NearbyRooms(this);
@@ -922,20 +939,70 @@ public final class MainActivity extends Activity {
         }
     }
 
+    private SharedPreferences playPreferences() {
+        return getSharedPreferences("play", MODE_PRIVATE);
+    }
+
+    private void saveSolo() {
+        if (room == null || state == null || state.optBoolean("online") || state.optBoolean("lobby")) return;
+        try {
+            JSONObject save = room.soloSave();
+            if (save == null) playPreferences().edit().remove("soloSave").apply();
+            else playPreferences().edit().putString("soloSave", save.toString()).apply();
+        } catch (JSONException error) {
+            toast("无法保存单机牌局");
+        }
+    }
+
+    private void offerResume() {
+        new AlertDialog.Builder(this).setTitle("继续上局")
+                .setMessage("可回到上次保存的单机牌局；另开新局会在发牌后替换旧存档。")
+                .setNegativeButton("取消", null)
+                .setNeutralButton("另开新局", (dialog, which) -> startSolo())
+                .setPositiveButton("继续上局", (dialog, which) -> restoreSolo()).show();
+    }
+
+    private void restoreSolo() {
+        try {
+            room = Room.restoreSolo(new JSONObject(playPreferences().getString("soloSave", "")));
+            savedSoloKey = "";
+            local("");
+        } catch (IOException | JSONException | IllegalArgumentException error) {
+            playPreferences().edit().remove("soloSave").apply();
+            showMenu();
+            toast("单机存档无法读取");
+        }
+    }
+
     private boolean fastComputers() {
         return getSharedPreferences("profile", MODE_PRIVATE).getBoolean("fastComputers", false);
     }
 
     private void chooseComputerPace() {
-        new AlertDialog.Builder(this).setTitle("人机节奏")
-                .setSingleChoiceItems(new String[]{"标准 · 从容看清每一步", "快速 · 缩短普通出牌等待"},
-                        fastComputers() ? 1 : 0, (dialog, choice) -> {
-                            getSharedPreferences("profile", MODE_PRIVATE).edit()
-                                    .putBoolean("fastComputers", choice == 1).apply();
-                            dialog.dismiss();
-                            showMenu();
-                        })
-                .setNegativeButton("取消", null).show();
+        LinearLayout settings = new LinearLayout(this);
+        settings.setPadding(dp(18), dp(8), dp(18), dp(8));
+        settings.setOrientation(LinearLayout.VERTICAL);
+        matchAction(row(settings), fastComputers() ? "当前：快速 · 切到标准" : "当前：标准 · 切到快速",
+                false, () -> {
+                    getSharedPreferences("profile", MODE_PRIVATE).edit()
+                            .putBoolean("fastComputers", !fastComputers()).apply();
+                    showMenu();
+                    TextView control = (TextView) ((LinearLayout) settings.getChildAt(0)).getChildAt(0);
+                    control.setText(fastComputers() ? "当前：快速 · 切到标准" : "当前：标准 · 切到快速");
+                });
+        addFeedbackSwitch(settings, "对局音效", "sound", true);
+        addFeedbackSwitch(settings, "轻震动", "haptics", false);
+        new AlertDialog.Builder(this).setTitle("人机节奏与反馈").setView(settings)
+                .setPositiveButton("完成", null).show();
+    }
+
+    private void addFeedbackSwitch(LinearLayout parent, String title, String key, boolean fallback) {
+        Switch toggle = new Switch(this);
+        toggle.setText(title);
+        toggle.setMinHeight(dp(48));
+        toggle.setChecked(playPreferences().getBoolean(key, fallback));
+        toggle.setOnCheckedChangeListener((button, checked) -> playPreferences().edit().putBoolean(key, checked).apply());
+        parent.addView(toggle);
     }
 
     private void local(String move) {
@@ -1067,7 +1134,17 @@ public final class MainActivity extends Activity {
                 || isDelegated(state) != isDelegated(update)
                 || !state.optString("phase").equals(update.optString("phase"))
                 || !state.optString("hand").equals(update.optString("hand")))) selected = -1;
+        playEventFeedback(update);
         state = update;
+        if (state.has("standings")) archiveResult();
+        if (room != null && !state.optBoolean("online") && !state.optBoolean("lobby")) {
+            String saveKey = state.optInt("round") + "/" + state.optLong("revision") + "/"
+                    + state.optJSONArray("members").optJSONObject(0).optBoolean("ready") + "/" + state.has("standings");
+            if (!saveKey.equals(savedSoloKey)) {
+                savedSoloKey = saveKey;
+                saveSolo();
+            }
+        }
         String key = update.toString() + selected + disconnected;
         if (!key.equals(rendered)) {
             rendered = key;
@@ -1075,6 +1152,36 @@ public final class MainActivity extends Activity {
         }
         updateTurnCountdown();
         updateVoteCountdown();
+    }
+
+    private void playEventFeedback(JSONObject update) {
+        if (!foreground || state == null || state.optInt("round") != update.optInt("round")) return;
+        JSONArray events = update.optJSONArray("history");
+        if (events == null) return;
+        for (int i = events.length() - 1; i >= 0; i--) {
+            JSONObject event = events.optJSONObject(i);
+            if (event.optLong("moveRevision", -1) <= state.optLong("revision", -1)) return;
+            String kind = event.optString("moveKind");
+            boolean notable = kind.equals("pair") || kind.equals("fourth") || kind.equals("stop");
+            boolean ownDraw = kind.equals("draw") && event.optInt("moveSeat") == update.optInt("seat");
+            if (!notable && !ownDraw) continue;
+            if (notable && playPreferences().getBoolean("haptics", false)) {
+                getWindow().getDecorView().performHapticFeedback(HapticFeedbackConstants.LONG_PRESS);
+            }
+            AudioManager audio = (AudioManager) getSystemService(AUDIO_SERVICE);
+            if (playPreferences().getBoolean("sound", true) && audio != null
+                    && audio.getRingerMode() == AudioManager.RINGER_MODE_NORMAL) {
+                try {
+                    if (feedbackTone == null) feedbackTone = new ToneGenerator(AudioManager.STREAM_MUSIC, 35);
+                    feedbackTone.startTone(kind.equals("fourth") ? ToneGenerator.TONE_PROP_ACK
+                            : kind.equals("stop") ? ToneGenerator.TONE_PROP_PROMPT : ToneGenerator.TONE_PROP_BEEP,
+                            ownDraw ? 55 : 155);
+                } catch (RuntimeException ignored) {
+                    // Audio feedback is optional on devices without an available output.
+                }
+            }
+            return;
+        }
     }
 
     private void move(String name) {
@@ -1572,6 +1679,51 @@ public final class MainActivity extends Activity {
         lobbyButton(content, "返回首页", LobbyArt.Symbol.BACK, true, this::leave);
     }
 
+    private JSONArray savedResults() {
+        try { return new JSONArray(playPreferences().getString("results", "[]")); }
+        catch (JSONException ignored) { return new JSONArray(); }
+    }
+
+    private void archiveResult() {
+        String id = state.optString("roomId");
+        if (id.isEmpty()) return;
+        JSONArray previous = savedResults();
+        for (int i = 0; i < previous.length(); i++) {
+            if (id.equals(previous.optJSONObject(i).optString("id"))) return;
+        }
+        try {
+            JSONArray history = new JSONArray().put(new JSONObject().put("id", id)
+                    .put("time", System.currentTimeMillis()).put("round", state.optInt("round"))
+                    .put("standings", state.getJSONArray("standings")));
+            for (int i = 0; i < Math.min(19, previous.length()); i++) history.put(previous.get(i));
+            playPreferences().edit().putString("results", history.toString()).apply();
+        } catch (JSONException ignored) {}
+    }
+
+    private void showSavedResults() {
+        JSONArray history = savedResults();
+        ScrollView scroll = new ScrollView(this);
+        LinearLayout list = new LinearLayout(this);
+        list.setOrientation(LinearLayout.VERTICAL);
+        list.setPadding(dp(14), dp(6), dp(14), dp(10));
+        scroll.addView(list);
+        if (history.length() == 0) label(list, "结束整场后，战绩会保存在这里。", 14, MUTED);
+        java.text.DateFormat date = java.text.DateFormat.getDateTimeInstance(
+                java.text.DateFormat.SHORT, java.text.DateFormat.SHORT);
+        for (int i = 0; i < history.length(); i++) {
+            JSONObject entry = history.optJSONObject(i);
+            label(list, date.format(new java.util.Date(entry.optLong("time"))) + " · "
+                    + entry.optInt("round") + " 局", 14, GOLD);
+            JSONArray standings = entry.optJSONArray("standings");
+            for (int j = 0; j < standings.length(); j++) {
+                JSONObject player = standings.optJSONObject(j);
+                label(list, "第 " + player.optInt("rank") + " 名  " + player.optString("name")
+                        + "  ·  " + player.optInt("total") + " 点", 13, INK);
+            }
+        }
+        new AlertDialog.Builder(this).setTitle("本机战绩").setView(scroll).setPositiveButton("关闭", null).show();
+    }
+
     private void showReadyRoom() {
         if (!immersive) {
             immersive = true;
@@ -1933,6 +2085,7 @@ public final class MainActivity extends Activity {
         photoCallback = null;
         handler.removeCallbacks(pulse);
         if (room != null) room.close();
+        if (feedbackTone != null) feedbackTone.release();
         network.shutdownNow();
         super.onDestroy();
     }

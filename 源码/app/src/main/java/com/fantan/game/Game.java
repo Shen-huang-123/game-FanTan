@@ -54,8 +54,59 @@ final class Game {
         moveSeat = source.moveSeat;
         moveCard = source.moveCard;
         moveKind = source.moveKind;
+        caller = source.caller;
+        result = source.result;
         revision = source.revision;
         turnWindow = source.turnWindow;
+    }
+
+    Game(JSONObject saved, int[] totals) throws JSONException {
+        this.totals = totals;
+        startingTotals = new int[totals.length];
+        names = new String[totals.length];
+        for (int i = 0; i < totals.length; i++) {
+            startingTotals[i] = saved.getJSONArray("starting").getInt(i);
+            names[i] = saved.getJSONArray("names").getString(i);
+            List<Integer> hand = new ArrayList<>();
+            readCards(saved.getJSONArray("hands").getJSONArray(i), hand);
+            hands.add(hand);
+        }
+        readCards(saved.getJSONArray("deck"), deck);
+        for (int i = 0; i < 4; i++) {
+            low[i] = saved.getJSONArray("low").getInt(i);
+            high[i] = saved.getJSONArray("high").getInt(i);
+        }
+        JSONArray events = saved.getJSONArray("history");
+        for (int i = 0; i < events.length(); i++) history.add(events.getJSONObject(i));
+        phase = Phase.valueOf(saved.getString("phase"));
+        player = saved.getInt("player");
+        discarded = saved.getInt("discarded");
+        original = saved.getInt("original");
+        pair = saved.getInt("pair");
+        passes = saved.getInt("passes");
+        moveSeat = saved.getInt("moveSeat");
+        moveCard = saved.getInt("moveCard");
+        moveKind = saved.getString("moveKind");
+        caller = saved.getInt("caller");
+        result = saved.getString("result");
+        revision = saved.getLong("revision");
+        turnWindow = saved.getLong("turnWindow");
+    }
+
+    private static void readCards(JSONArray cards, List<Integer> result) throws JSONException {
+        for (int i = 0; i < cards.length(); i++) result.add(cards.getInt(i));
+    }
+
+    JSONObject save() throws JSONException {
+        JSONArray cards = new JSONArray();
+        for (List<Integer> hand : hands) cards.put(new JSONArray(hand));
+        return new JSONObject().put("starting", new JSONArray(startingTotals)).put("names", new JSONArray(names))
+                .put("hands", cards).put("deck", new JSONArray(deck)).put("low", new JSONArray(low))
+                .put("high", new JSONArray(high)).put("history", new JSONArray(history))
+                .put("phase", phase.name()).put("player", player).put("discarded", discarded)
+                .put("original", original).put("pair", pair).put("passes", passes)
+                .put("moveSeat", moveSeat).put("moveCard", moveCard).put("moveKind", moveKind)
+                .put("caller", caller).put("result", result).put("revision", revision).put("turnWindow", turnWindow);
     }
 
     static int rank(int card) { return card >= 52 ? 14 + card - 52 : card % 13 + 1; }
@@ -278,7 +329,7 @@ final class Game {
         List<Integer> hand = hands.get(player);
         switch (phase) {
             case READY:
-                if (canCallStop && score(hand) <= 8) {
+                if (canCallStop && shouldCallStop()) {
                     action(player, "stop", -1);
                     break;
                 }
@@ -305,6 +356,18 @@ final class Game {
             case FOURTH: action(player, "fourth", -1); break;
             default: break;
         }
+    }
+
+    private boolean shouldCallStop() {
+        int points = score(hands.get(player));
+        if (points == 0) return true;
+        int smallestOpponentHand = 6;
+        for (int seat = 0; seat < hands.size(); seat++) {
+            if (seat != player) smallestOpponentHand = Math.min(smallestOpponentHand, hands.get(seat).size());
+        }
+        int threshold = smallestOpponentHand * 2 - (hands.size() - 2);
+        if (deck.size() <= 5) threshold += 3;
+        return points <= Math.max(1, threshold);
     }
 
     JSONObject view(int seat) throws JSONException {
