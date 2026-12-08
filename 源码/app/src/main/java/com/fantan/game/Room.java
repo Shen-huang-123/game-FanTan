@@ -18,7 +18,7 @@ import org.json.JSONObject;
 
 final class Room implements AutoCloseable {
     static final int PORT = 42707;
-    static final int PROTOCOL = 12;
+    static final int PROTOCOL = 13;
     private static final int UNDO_LIMIT = 3;
     private static final long VOTE_LIMIT_MS = 20_000;
     private static final long TURN_LIMIT_MS = 60_000;
@@ -159,6 +159,12 @@ final class Room implements AutoCloseable {
         return snapshot(0);
     }
 
+    synchronized JSONObject publicHistory(int expectedRound) throws JSONException {
+        if (closed || game == null || round != expectedRound) throw new JSONException("本局已切换");
+        return new JSONObject().put("round", round).put("history", new JSONArray(game.history))
+                .put("names", new JSONArray(Arrays.asList(game.names)));
+    }
+
     static String cleanName(String name) {
         String cleaned = name.replaceAll("[\\p{Cc}\\p{Cf}\\p{Zl}\\p{Zp}]", "").trim();
         if (cleaned.codePointCount(0, cleaned.length()) <= NAME_LIMIT) return cleaned;
@@ -194,6 +200,7 @@ final class Room implements AutoCloseable {
             }
             long nextRevision = game.revision + 1;
             game = checkpoint;
+            game.remember(undoRequester, "rollback", -1);
             game.revision = nextRevision;
             timedWindow = -1;
             syncTurnDeadline(now);
@@ -334,6 +341,7 @@ final class Room implements AutoCloseable {
             return new JSONObject().put("error", "原座位已失效，请重新加入房间").put("seatLost", true);
         }
         peerSeenAt[seat] = clockMillis();
+        if (command.optString("action").equals("history")) return publicHistory(command.optInt("round"));
         if (command.optString("action").equals("leave")) {
             if (undoRequester >= 0) finishVote(clockMillis(), "玩家退出，悔牌未通过", false);
             undoPoints[seat] = null;

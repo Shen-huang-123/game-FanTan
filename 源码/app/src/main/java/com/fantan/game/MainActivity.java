@@ -394,7 +394,7 @@ public final class MainActivity extends Activity {
             choice.setLayoutParams(params);
             choice.setPadding(0, 0, 0, dp(5));
         }
-        lobbyButton(menu, "单机开局", LobbyArt.Symbol.CARDS, true, () -> create(false));
+        lobbyButton(menu, "单机开局", LobbyArt.Symbol.CARDS, true, this::startSolo);
         lobbyButton(menu, "创建局域网房间", LobbyArt.Symbol.HOST, false, () -> create(true));
         lobbyButton(menu, "加入局域网房间", LobbyArt.Symbol.JOIN, false, this::showJoin);
         lobbyButton(menu, "玩法规则", LobbyArt.Symbol.CARDS, false, this::showRules);
@@ -431,7 +431,7 @@ public final class MainActivity extends Activity {
         title.setTypeface(Typeface.DEFAULT, Typeface.BOLD);
         title.setLayoutParams(new LinearLayout.LayoutParams(0, -2, 1));
         button(bar, "返回首页", false, this::showMenu);
-        button(content, "动手练习 · 3 关", true, () -> startPractice(0));
+        button(content, "动手练习 · 4 关", true, () -> startPractice(0));
 
         ruleSection("开局与回合", "2～6 人使用一副含大小王的牌，每人先拿 6 张。正常回合开始时，可以直接贴手里的合法牌，也可以叫停或摸一张。直接贴牌后立即交给下家，无需摸牌。选择摸牌后，可以贴牌或弃一张。");
         LinearLayout attachment = ruleSection("贴牌", "7 只能贴，不能弃。贴出手里的 7 会开启该花色的牌列。开列后可接任一端的同花色相邻点数。每回合贴一张，贴出后立即交给下家。");
@@ -463,34 +463,62 @@ public final class MainActivity extends Activity {
             practice.hands.get(0).add(18);
             practice.hands.get(0).add(20);
             practice.hands.get(0).add(21);
-        } else {
+        } else if (index == 2) {
             practice.hands.get(0).add(8);
             practice.hands.get(1).add(21);
             practice.hands.get(1).add(34);
             practice.hands.get(2).add(47);
             practice.action(0, "discard", 8);
+        } else {
+            practice.hands.get(0).add(4);
+            practice.hands.get(0).add(12);
+            practice.hands.get(1).add(17);
+            practice.hands.get(1).add(25);
+            practice.hands.get(2).add(32);
         }
         showPractice("");
+    }
+
+    private void startSolo() {
+        if (busy) return;
+        SharedPreferences profile = getSharedPreferences("profile", MODE_PRIVATE);
+        if (profile.getBoolean("introOffered", false)) {
+            create(false);
+            return;
+        }
+        new AlertDialog.Builder(this).setTitle("先练一手？")
+                .setMessage("不限时练习开 7、直接贴牌、顶牌补摸和叫停。")
+                .setNegativeButton("直接开局", (dialog, which) -> {
+                    profile.edit().putBoolean("introOffered", true).apply();
+                    create(false);
+                })
+                .setPositiveButton("先练一手", (dialog, which) -> {
+                    profile.edit().putBoolean("introOffered", true).apply();
+                    rulesVisible = true;
+                    startPractice(0);
+                }).show();
     }
 
     private void showPractice(String feedback) {
         page();
         button(content, "返回规则", false, this::showRules);
-        String[] titles = {"用 7 开列", "贴牌后交给下家", "顶牌与补摸"};
+        String[] titles = {"用 7 开列", "贴牌后交给下家", "顶牌与补摸", "选择是否叫停"};
         String hint;
         if (lesson == 0) hint = practiceStep == 0 ? "选一张牌开启红桃牌列。" : "红桃 7 已开列，回合立即交给下家。";
         else if (lesson == 1) {
             hint = practiceStep == 0 ? "桌上已有红桃 7。摸牌前，直接选一张同花色的相邻牌贴上。"
                     : "贴牌成功，没有摸牌，回合已交给小樱。";
-        } else {
+        } else if (lesson == 2) {
             switch (practiceStep) {
                 case 0: hint = "你弃了黑桃 9。以小樱的身份，用两张 9 顶牌。"; break;
                 case 1: hint = "现在切到小月。她手里有第四张 9，会由谁补摸？选一个动作看看。"; break;
                 default: hint = feedback;
             }
+        } else {
+            hint = practiceStep == 0 ? "你和小樱都是 18 分，小月是 25 分。现在叫停会赢吗？" : feedback;
         }
-        LinearLayout section = ruleSection("练习 " + (lesson + 1) + " / 3 · " + titles[lesson], hint);
-        boolean complete = practiceStep >= (lesson < 2 ? 1 : 2);
+        LinearLayout section = ruleSection("练习 " + (lesson + 1) + " / 4 · " + titles[lesson], hint);
+        boolean complete = practiceStep >= (lesson == 2 ? 2 : 1);
         if (lesson < 2) {
             LinearLayout board = row(section);
             for (int r = practice.low[1]; r > 0 && r <= practice.high[1]; r++) {
@@ -504,7 +532,7 @@ public final class MainActivity extends Activity {
                     tile.setOnClickListener(v -> practiceMove("place", id));
                 }
             }
-        } else if (!complete) {
+        } else if (lesson == 2 && !complete) {
             LinearLayout cards = row(section);
             card(cards, practice.discarded, true, false, true);
             for (int id : practice.hands.get(practice.player)) card(cards, id, true, false, false);
@@ -513,11 +541,19 @@ public final class MainActivity extends Activity {
                 button(section, "出第四张", true, () -> practiceMove("fourth", -1));
                 button(section, "跳过", false, () -> practiceMove("pass", -1));
             }
+        } else if (!complete) {
+            button(section, "叫停", false, () -> practiceMove("stop", -1));
+            button(section, "继续摸牌", true, () -> practiceMove("draw", -1));
         }
         if (!feedback.isEmpty() && !complete) label(section, feedback, 15, GOLD);
         if (complete) {
             button(section, "再练一次", false, () -> startPractice(lesson));
-            if (lesson < 2) button(section, "下一关", true, () -> startPractice(lesson + 1));
+            if (lesson < 3) button(section, "下一关", true, () -> startPractice(lesson + 1));
+            else button(section, "开始单机", true, () -> {
+                practice = null;
+                rulesVisible = false;
+                create(false);
+            });
         }
     }
 
@@ -528,6 +564,11 @@ public final class MainActivity extends Activity {
             return;
         }
         practiceStep++;
+        if (lesson == 3) {
+            showPractice(action.equals("stop") ? "叫停失败。小樱和你同分，你要赔给她 12 点。"
+                    : "你选择继续。叫停要手牌分全场唯一最低，同分也会赔点。");
+            return;
+        }
         showPractice(lesson == 2 && practiceStep == 2
                 ? practice.names[practice.player] + " 补摸了一张牌。可以再练一次，试试另一个选项。" : "");
         if (action.equals("pair") || action.equals("fourth")) {
@@ -1122,6 +1163,7 @@ public final class MainActivity extends Activity {
             renderSeats(seat, turn, phase);
             renderBoard(Math.max(34, Math.min(72, height / (height < 670 ? 14 : 12))), animate);
             showRecentMove(controls);
+            showPhaseStatus(controls, seat, turn, phase, voting, delegated);
         }
 
         LinearLayout handPanel = new LinearLayout(this);
@@ -1155,14 +1197,8 @@ public final class MainActivity extends Activity {
             nextRoundControls(controls, seat);
         } else if (voting) {
             showUndoVote(controls, seat);
-        } else if (delegated) {
-            TextView notice = label(controls, "托管中 · 电脑代打，点击上方可接回", 13, GOLD);
-            notice.setGravity(Gravity.CENTER);
-        } else if (seat == turn && !disconnected) {
+        } else if (seat == turn && !disconnected && !delegated) {
             actions(controls, phase);
-        } else {
-            String next = state.optJSONArray("members").optJSONObject(turn).optString("name");
-            label(controls, "等待 " + next, 16, MUTED);
         }
 
         restoreScroll(handScroll, handX);
@@ -1212,15 +1248,7 @@ public final class MainActivity extends Activity {
 
     private void showUndoVote(LinearLayout controls, int seat) {
         int requester = state.optInt("undoRequester");
-        JSONArray members = state.optJSONArray("members");
-        String name = members.optJSONObject(requester).optString("name");
-        voteCountdown = label(controls, "", 13, GOLD);
-        voteCountdown.setGravity(Gravity.CENTER);
-        updateVoteCountdown();
-        if (seat == requester || state.optBoolean("voted") || disconnected) {
-            label(controls, name + "申请悔牌 · 等待其他玩家投票", 13, INK).setGravity(Gravity.CENTER);
-        } else {
-            label(controls, name + "申请撤回上一次出牌及后续操作", 13, INK).setGravity(Gravity.CENTER);
+        if (seat != requester && !state.optBoolean("voted") && !disconnected) {
             LinearLayout line = row(controls);
             matchAction(line, "同意", true, () -> move("undoYes"));
             matchAction(line, "不同意", false, () -> move("undoNo"));
@@ -1229,8 +1257,44 @@ public final class MainActivity extends Activity {
 
     private void updateVoteCountdown() {
         if (voteCountdown == null) return;
-        voteCountdown.setText("悔牌投票 · " + Math.max(0, voteSeconds) + " 秒 · "
+        String name = state.optJSONArray("members").optJSONObject(state.optInt("undoRequester")).optString("name");
+        voteCountdown.setText(name + "申请悔牌 · " + Math.max(0, voteSeconds) + " 秒 · "
                 + state.optInt("undoApproved") + "/" + (state.optInt("capacity") - 1) + " 同意");
+    }
+
+    private void showPhaseStatus(LinearLayout controls, int seat, int turn, String phase, boolean voting, boolean delegated) {
+        TextView status = label(controls, "", 12, GOLD);
+        status.setPadding(dp(3), dp(3), dp(3), dp(2));
+        status.setGravity(Gravity.CENTER);
+        status.setSingleLine(true);
+        status.setEllipsize(TextUtils.TruncateAt.MIDDLE);
+        if (disconnected) {
+            status.setText("连接中断 · 正在重连");
+        } else if (voting) {
+            voteCountdown = status;
+            updateVoteCountdown();
+        } else if (delegated) {
+            status.setText("托管中 · 点上方按钮接回");
+        } else {
+            boolean yours = seat == turn;
+            String actor = yours ? "你" : state.optJSONArray("members").optJSONObject(turn).optString("name");
+            String action;
+            switch (phase) {
+                case "PAIR": action = yours ? "可用两张顶牌或跳过" : "决定是否两张顶牌"; break;
+                case "FOURTH": action = yours ? "可出第四张或跳过" : "决定是否出第四张"; break;
+                case "PLAY":
+                    JSONArray history = state.optJSONArray("history");
+                    JSONObject latest = history.optJSONObject(history.length() - 1);
+                    boolean bonus = latest != null && latest.optString("moveKind").equals("bonusDraw");
+                    action = (bonus ? "已补摸 · " : "") + (yours ? "贴一张或弃一张" : "贴牌或弃牌");
+                    break;
+                default:
+                    action = yours && state.optJSONArray("placeable").length() > 0
+                            ? "可直接贴牌、摸牌或叫停" : "可摸牌或叫停";
+                    break;
+            }
+            status.setText(actor + " · " + action);
+        }
     }
 
     private void styleMatchToolbar(Button control, float density, boolean active) {
@@ -1287,24 +1351,73 @@ public final class MainActivity extends Activity {
                     addMoveLine(log, history.optJSONObject(i));
                 }
             }
-            if (history.length() > 2) button(section, "更多", false, () -> showMoveHistory(history));
+            button(section, "记录", false, this::showMoveHistory);
         }
     }
 
-    private void showMoveHistory(JSONArray history) {
+    private void showMoveHistory() {
         LinearLayout list = new LinearLayout(this);
         list.setOrientation(LinearLayout.VERTICAL);
         list.setPadding(dp(20), dp(12), dp(20), dp(12));
         list.setBackgroundColor(TABLE);
-        for (int i = history.length() - 1; i >= 0; i--) addMoveLine(list, history.optJSONObject(i));
-        new AlertDialog.Builder(this).setTitle("最近动作").setView(list)
+        ScrollView scroll = new ScrollView(this);
+        scroll.addView(list);
+        AlertDialog dialog = new AlertDialog.Builder(this).setTitle("本局公开记录").setView(scroll)
                 .setPositiveButton("关闭", null).show();
+        label(list, "正在读取…", 14, MUTED);
+        int round = state.optInt("round");
+        if (room != null) {
+            try { renderMoveHistory(list, room.publicHistory(round)); }
+            catch (JSONException ignored) { renderMoveHistory(list, null); }
+        } else {
+            String address = host, ticket = token;
+            network.submit(() -> {
+                JSONObject history;
+                try {
+                    history = Room.exchange(address, new JSONObject().put("protocol", Room.PROTOCOL)
+                            .put("action", "history").put("token", ticket).put("round", round));
+                } catch (IOException | JSONException ignored) {
+                    history = null;
+                }
+                JSONObject result = history;
+                handler.post(() -> { if (dialog.isShowing()) renderMoveHistory(list, result); });
+            });
+        }
+    }
+
+    private void renderMoveHistory(LinearLayout list, JSONObject result) {
+        list.removeAllViews();
+        JSONArray events = result == null ? null : result.optJSONArray("history");
+        if (events == null || events.length() == 0) {
+            label(list, events == null ? "暂时无法读取本局记录" : "本局暂无公开动作", 14, MUTED);
+            return;
+        }
+        JSONArray names = result.optJSONArray("names");
+        for (int i = 0; i < events.length(); i++) {
+            JSONObject event = events.optJSONObject(i);
+            String kind = event.optString("moveKind");
+            String caption = moveCaption(event, names.optString(event.optInt("moveSeat")));
+            if (!caption.isEmpty()) {
+                boolean marker = kind.equals("rollback") || kind.equals("bonusDraw");
+                TextView line = label(list, caption, 14, marker ? GOLD : INK);
+                if (kind.equals("bonusDraw")) line.setPadding(dp(14), dp(2), 0, dp(4));
+            }
+        }
     }
 
     private void addMoveLine(LinearLayout log, JSONObject move) {
         int actor = move.optInt("moveSeat", -1);
         if (actor < 0) return;
         String name = state.optJSONArray("members").optJSONObject(actor).optString("name");
+        String description = moveCaption(move, name);
+        if (description.isEmpty()) return;
+        TextView caption = label(log, description, 12, INK);
+        caption.setPadding(0, 0, 0, 0);
+        caption.setSingleLine(true);
+        caption.setEllipsize(TextUtils.TruncateAt.START);
+    }
+
+    private String moveCaption(JSONObject move, String name) {
         String verb;
         switch (move.optString("moveKind")) {
             case "draw": verb = "摸了一张牌"; break;
@@ -1313,18 +1426,21 @@ public final class MainActivity extends Activity {
             case "discard": verb = "弃出"; break;
             case "pair": verb = "两张顶牌"; break;
             case "fourth": verb = "第四张顶牌"; break;
-            default: return;
+            case "rollback": verb = "悔牌通过，已回档"; break;
+            case "stop": verb = "叫停"; break;
+            default: return "";
         }
         int played = move.optInt("moveCard", -1);
-        TextView caption = label(log, name + " · " + verb + (played >= 0 ? " " + cardName(played) : ""), 12, INK);
-        caption.setPadding(0, 0, 0, 0);
-        caption.setSingleLine(true);
-        caption.setEllipsize(TextUtils.TruncateAt.START);
+        return name + " · " + verb + (played >= 0 ? " " + cardName(played) : "");
     }
 
     private void showSettlement() {
         LinearLayout section = ruleSection("本局结算", state.optString("result"));
-        if (!disconnected) button(section, "编辑资料", false, this::editProfile);
+        if (!disconnected) {
+            LinearLayout links = row(section);
+            button(links, "编辑资料", false, this::editProfile);
+            button(links, "本局记录", false, this::showMoveHistory);
+        }
         JSONArray players = state.optJSONArray("players");
         JSONArray members = state.optJSONArray("members");
         int caller = state.optInt("caller", -1);
@@ -1694,23 +1810,6 @@ public final class MainActivity extends Activity {
     private void actions(LinearLayout controls, String phase) {
         JSONArray placeable = state.optJSONArray("placeable");
         boolean selectedPlacement = containsCard(placeable, selected);
-        String hint;
-        switch (phase) {
-            case "READY":
-                hint = selectedPlacement ? "已选 " + cardName(selected) + " · 可直接贴牌或摸牌"
-                        : placeable.length() > 0 ? "选一张高亮牌来贴，或直接摸牌" : "轮到你 · 摸牌或叫停";
-                break;
-            case "PLAY":
-                hint = selected >= 0 && Game.rank(selected) == 7 && !selectedPlacement
-                        ? "7 只能贴。请另选一张牌" : "贴一张或弃一张 · 贴牌后立即交给下家";
-                break;
-            case "PAIR": hint = "可以用两张同点数牌顶牌，也可以跳过"; break;
-            case "FOURTH": hint = "出第四张同点数牌，改由两张顶牌的玩家补摸"; break;
-            default: return;
-        }
-        TextView instruction = label(controls, hint, 12, GOLD);
-        instruction.setGravity(Gravity.CENTER);
-        instruction.setPadding(0, dp(3), 0, dp(2));
         LinearLayout line = row(controls);
         switch (phase) {
             case "READY":

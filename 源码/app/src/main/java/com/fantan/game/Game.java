@@ -80,11 +80,10 @@ final class Game {
         return counts;
     }
 
-    private void remember(int seat, String kind, int card) {
+    void remember(int seat, String kind, int card) {
         try {
             history.add(new JSONObject().put("moveSeat", seat).put("moveKind", kind).put("moveCard", card)
                     .put("moveRevision", revision + 1));
-            if (history.size() > 3) history.remove(0);
         } catch (JSONException e) {
             throw new IllegalStateException(e);
         }
@@ -189,6 +188,7 @@ final class Game {
         boolean continuedTurn = seat == player && phase == Phase.PLAY
                 && (previousPhase == Phase.READY || previousPhase == Phase.PLAY);
         if (!continuedTurn) turnWindow++;
+        if (action.equals("stop")) remember(seat, "stop", -1);
         if (action.equals("draw") || action.equals("place") || action.equals("discard")
                 || action.equals("pair") || action.equals("fourth")) {
             moveSeat = seat;
@@ -340,7 +340,7 @@ final class Game {
                 .put("remaining", deck.size()).put("turn", player).put("phase", phase.name())
                 .put("discard", discarded).put("result", result).put("revision", revision)
                 .put("placeable", placeable)
-                .put("caller", caller).put("history", new JSONArray(history))
+                .put("caller", caller).put("history", new JSONArray(history.subList(Math.max(0, history.size() - 3), history.size())))
                 .put("moveSeat", moveSeat).put("moveKind", moveKind).put("moveCard", moveCard);
     }
 }
