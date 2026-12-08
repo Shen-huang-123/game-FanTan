@@ -86,6 +86,7 @@ public final class MainActivity extends Activity {
     private JSONObject claimEffect;
     private long claimStartedAt;
     private boolean busy, disconnected, immersive;
+    private boolean foreground;
     private boolean rulesVisible;
     private Game practice;
     private int lesson;
@@ -112,8 +113,43 @@ public final class MainActivity extends Activity {
         photo = profile.getString("photo", "");
         if (avatar == Room.CUSTOM_AVATAR && photo.isEmpty()) avatar = 0;
         loadArtwork();
-        showMenu();
+        if (saved != null) {
+            host = saved.getString("lanHost");
+            token = saved.getString("lanToken");
+        }
+        if (host == null || token == null) showMenu();
+        else {
+            disconnected = true;
+            page();
+            label(content, "正在返回局域网房间…", 17, INK);
+            button(content, "退出房间", false, this::leave);
+        }
         handler.postDelayed(pulse, 450);
+    }
+
+    @Override protected void onStart() {
+        super.onStart();
+        foreground = true;
+        if (host != null && !busy) remote(false, "");
+    }
+
+    @Override protected void onStop() {
+        foreground = false;
+        pendingToggle = null;
+        if (host != null && state != null && !disconnected) {
+            disconnected = true;
+            selected = -1;
+            refresh();
+        }
+        super.onStop();
+    }
+
+    @Override protected void onSaveInstanceState(Bundle out) {
+        super.onSaveInstanceState(out);
+        if (host != null && token != null && (state != null || disconnected)) {
+            out.putString("lanHost", host);
+            out.putString("lanToken", token);
+        }
     }
 
     private final Runnable pulse = new Runnable() {
@@ -121,7 +157,7 @@ public final class MainActivity extends Activity {
             if (room != null) {
                 room.tick(Room.clockMillis());
                 local("");
-            } else if (host != null && !busy) {
+            } else if (foreground && host != null && !busy) {
                 remote(false, "");
             }
             handler.postDelayed(this, 450);
@@ -878,8 +914,17 @@ public final class MainActivity extends Activity {
                 if (session != requestSession) return;
                 busy = false;
                 if (reply != null && !reply.has("error") && reply.optInt("protocol") == Room.PROTOCOL) {
+                    boolean recovered = disconnected;
                     disconnected = false;
+                    if (recovered) rendered = "";
                     accept(reply);
+                    if (recovered) toast("已回到原座位");
+                } else if (!join && reply != null && reply.optBoolean("seatLost")) {
+                    String message = reply.optString("error");
+                    host = token = null;
+                    leave();
+                    toast(message);
+                    return;
                 } else if (join) {
                     host = token = null;
                     toast(reply == null ? "连接失败，请检查 IP 和 Wi-Fi" : reply.optString("error", "请与房主使用同一版本"));
@@ -888,9 +933,11 @@ public final class MainActivity extends Activity {
                 }
                 if (!join && reply == null && !disconnected) {
                     disconnected = true;
+                    selected = -1;
+                    pendingToggle = null;
                     refresh();
                 }
-                if (pendingToggle != null && !disconnected && state != null) {
+                if (pendingToggle != null && foreground && !disconnected && state != null) {
                     String pending = pendingToggle;
                     pendingToggle = null;
                     boolean waiting = state.optBoolean("lobby") || state.optString("phase").equals("OVER");
@@ -961,6 +1008,7 @@ public final class MainActivity extends Activity {
     }
 
     private void move(String name) {
+        if (disconnected) return;
         if (room != null) local(name);
         else remote(false, name);
     }
@@ -1446,7 +1494,8 @@ public final class MainActivity extends Activity {
             title.setSingleLine(true);
             title.setEllipsize(TextUtils.TruncateAt.END);
             if (i == 0) label(identity, "♛ 房主", 11, GOLD).setPadding(0, 0, 0, 0);
-            TextView status = label(line, member.optBoolean("computer") ? "自动准备"
+            TextView status = label(line, member.optBoolean("reconnecting") ? "重连中"
+                    : member.optBoolean("computer") ? "自动准备"
                     : member.optBoolean("ready") ? "已准备" : "未准备", 13,
                     member.optBoolean("ready") ? 0xff9de9c6 : 0xffdfc9b2);
             status.setPadding(dp(7), dp(4), dp(7), dp(4));
@@ -1525,14 +1574,17 @@ public final class MainActivity extends Activity {
             stats.setGravity(Gravity.CENTER);
             stats.setContentDescription(details + "，累计 " + player.optInt("total") + " 点");
             boolean delegated = member.optBoolean("delegated");
-            String status = phase.equals("OVER") ? member.optBoolean("ready") ? "已准备" : "未准备"
+            boolean reconnecting = member.optBoolean("reconnecting");
+            String status = reconnecting ? "重连中"
+                    : phase.equals("OVER") ? member.optBoolean("ready") ? "已准备" : "未准备"
                     : delegated ? "托管中" : "累计 " + player.optInt("total");
             TextView time = label(badge, status, 9, MUTED);
             time.setPadding(0, 0, 0, 0);
             time.setGravity(Gravity.CENTER);
             ProgressBar progress = new ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal);
             progress.setMax(60);
-            boolean timed = active && !delegated && state.optInt("undoRequester", -1) < 0;
+            boolean timed = active && !delegated && !reconnecting && !disconnected
+                    && state.optInt("undoRequester", -1) < 0;
             progress.setVisibility(timed ? View.VISIBLE : View.INVISIBLE);
             LinearLayout.LayoutParams meter = new LinearLayout.LayoutParams(-1, dp(3));
             meter.setMargins(dp(4), dp(1), dp(4), 0);

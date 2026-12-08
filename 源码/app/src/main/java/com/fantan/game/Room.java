@@ -22,6 +22,7 @@ final class Room implements AutoCloseable {
     private static final int UNDO_LIMIT = 3;
     private static final long VOTE_LIMIT_MS = 20_000;
     private static final long TURN_LIMIT_MS = 60_000;
+    private static final long PEER_SILENCE_MS = 5000;
     private long timedWindow = -1, turnDueAt;
     private static final long COMPUTER_STEP_MS = 1050;
     private static final long COMPUTER_CARD_MS = 1250;
@@ -31,6 +32,7 @@ final class Room implements AutoCloseable {
     static final int MAX_AVATAR_TEXT = 8000;
     static final int NAME_LIMIT = 12;
     private final String[] tokens;
+    private final long[] peerSeenAt;
     private final String[] names;
     private final String[] photos;
     private final int[] avatars;
@@ -52,6 +54,7 @@ final class Room implements AutoCloseable {
         this.online = online;
         totals = new int[count];
         tokens = new String[count];
+        peerSeenAt = new long[count];
         names = new String[count];
         photos = new String[count];
         avatars = new int[count];
@@ -302,7 +305,11 @@ final class Room implements AutoCloseable {
                 }
             }
         }
-        if (seat < 0) throw new JSONException(game == null ? "房间已满" : "对局已开始，请创建新房间");
+        if (seat < 0) {
+            if (command.optBoolean("join")) throw new JSONException(game == null ? "房间已满" : "对局已开始，请创建新房间");
+            return new JSONObject().put("error", "原座位已失效，请重新加入房间").put("seatLost", true);
+        }
+        peerSeenAt[seat] = clockMillis();
         if (command.optString("action").equals("leave")) {
             if (undoRequester >= 0) finishVote(clockMillis(), "玩家退出，悔牌未通过", false);
             undoPoints[seat] = null;
@@ -324,6 +331,7 @@ final class Room implements AutoCloseable {
     }
 
     private JSONObject snapshot(int seat) throws JSONException {
+        long now = clockMillis();
         int joined = 0;
         JSONArray members = new JSONArray();
         for (int i = 0; i < tokens.length; i++) {
@@ -332,6 +340,7 @@ final class Room implements AutoCloseable {
             members.put(new JSONObject().put("name", displayName(i))
                     .put("avatar", computer ? 1 + (i - 1) % (AVATARS - 1) : avatars[i])
                     .put("computer", computer).put("delegated", !waiting() && delegated[i])
+                    .put("reconnecting", i != 0 && !computer && now - peerSeenAt[i] >= PEER_SILENCE_MS)
                     .put("ready", computer || ready[i])
                     .put("photo", photos[i]));
         }
@@ -343,7 +352,6 @@ final class Room implements AutoCloseable {
             for (boolean voted : votes) if (voted) approved++;
             state.put("undoApproved", approved - 1);
         } else if (!closed && !waiting() && !automated(game.player)) {
-            long now = clockMillis();
             syncTurnDeadline(now);
             state.put("turnSeconds", Math.max(0, (turnDueAt - now + 999) / 1000));
         }
