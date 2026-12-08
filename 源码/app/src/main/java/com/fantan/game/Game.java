@@ -153,6 +153,20 @@ final class Game {
 
     int next(int seat) { return (seat + 1) % hands.size(); }
 
+    int nextStarter(int previousStarter) {
+        int starter = next(previousStarter);
+        if (caller < 0) return starter;
+        int lowest = Integer.MAX_VALUE;
+        for (int seat = starter, i = 0; i < hands.size(); i++, seat = next(seat)) {
+            int points = score(hands.get(seat));
+            if (points < lowest) {
+                lowest = points;
+                starter = seat;
+            }
+        }
+        return starter;
+    }
+
     private int take() { return deck.remove(deck.size() - 1); }
 
     private void draw() {

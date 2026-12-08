@@ -3,11 +3,11 @@
 ## AI 协作
 
 <!-- project-stats:start -->
-**AI 协作累计用量（本机可核对）** · **193,749,919 Token**
+**AI 协作累计用量（本机可核对）** · **197,119,569 Token**
 
 **实际操作天数** · **3 天**（2026-12-04、2026-12-05、2026-12-08）
 
-用量记录更新至 2026-12-08 22:51:17（北京时间）
+用量记录更新至 2026-12-08 22:58:36（北京时间）
 <!-- project-stats:end -->
 
 用量来自本机 Codex 记录，包含缓存输入。实际操作天数按北京时间对项目会话轮次与 Git 提交日期去重。提交钩子会刷新统计，推送后 GitHub README 随之更新。
@@ -28,9 +28,9 @@ pwsh -NoProfile -File .githooks/update-readme-stats.ps1
 
 《贴7》是一款 **2～6 人**玩的安卓扑克牌游戏。你可以把手牌贴到桌上的同花色牌列，也可以在摸牌前叫停。敢叫停，就得有把握自己的手牌分比所有人都低。
 
-**当前版本 v0.3.41 · Android 6.0 及以上**
+**当前版本 v0.3.42 · Android 6.0 及以上**
 
-[下载调试版 APK](https://github.com/Shen-huang-123/game-FanTan/releases/download/v0.3.41/FanTan-v0.3.41-debug.apk) · [查看所有版本](https://github.com/Shen-huang-123/game-FanTan/releases)
+[下载调试版 APK](https://github.com/Shen-huang-123/game-FanTan/releases/download/v0.3.42/FanTan-v0.3.42-debug.apk) · [查看所有版本](https://github.com/Shen-huang-123/game-FanTan/releases)
 
 ## 游戏功能
 
@@ -78,6 +78,8 @@ pwsh -NoProfile -File .githooks/update-readme-stats.ps1
 - 7 只能贴，不能弃。手牌里的 7 可以单独打出，开启对应花色的牌列。刚摸到的 7 和之前留在手里的 7 都可以开列。打出这张 7 后，本回合立即结束，由下家进入正常回合，无需再贴牌或弃牌。
 - 已经开列的花色只能从任一端接相邻点数。比如桌上有 ♥7，可以贴 ♥6 或 ♥8。每回合只贴一张，贴完立即交给下家。
 - 最后一张牌被摸走的瞬间，本局立刻**牌黄了**。无人获胜，累计点数不变。摸到最后一张的人无需再贴牌或弃牌。
+
+- 第一局由房主先手。叫停结算后，下一局由上一局手牌分最低者先手。并列最低时，从上一局首家的下家起顺时针选。牌黄时，首家顺延一位。
 
 ### 顶牌
 

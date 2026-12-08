@@ -18,7 +18,7 @@ import org.json.JSONObject;
 
 final class Room implements AutoCloseable {
     static final int PORT = 42707;
-    static final int PROTOCOL = 13;
+    static final int PROTOCOL = 14;
     private static final int UNDO_LIMIT = 3;
     private static final long VOTE_LIMIT_MS = 20_000;
     private static final long TURN_LIMIT_MS = 60_000;
@@ -53,6 +53,7 @@ final class Room implements AutoCloseable {
     private Game game;
     private JSONArray standings;
     private int round;
+    private int roundStarter;
     private boolean closed;
 
     Room(int count, boolean online) throws IOException {
@@ -111,6 +112,7 @@ final class Room implements AutoCloseable {
         if (online || game == null || standings != null) return null;
         long now = pausedAt >= 0 ? pausedAt : clockMillis();
         JSONObject save = new JSONObject().put("format", 1).put("id", roomId).put("round", round)
+                .put("roundStarter", roundStarter)
                 .put("fast", fastComputers).put("totals", new JSONArray(totals)).put("game", game.save())
                 .put("ready", ready[0]).put("delegated", delegated[0]).put("undoRequests", undoRequests)
                 .put("timeLeft", Math.max(0, turnDueAt - now)).put("avatar", avatars[0])
@@ -128,6 +130,7 @@ final class Room implements AutoCloseable {
         Room room = new Room(points.length(), false, save.optBoolean("fast"));
         room.roomId = save.getString("id");
         room.round = save.getInt("round");
+        room.roundStarter = save.optInt("roundStarter", (room.round - 1) % points.length());
         room.dealSeed = save.has("dealSeed") ? save.getLong("dealSeed") : null;
         for (int i = 0; i < points.length(); i++) room.totals[i] = points.getInt(i);
         room.game = new Game(save.getJSONObject("game"), room.totals);
@@ -150,13 +153,14 @@ final class Room implements AutoCloseable {
     }
 
     private void start() {
+        roundStarter = game == null ? 0 : game.nextStarter(roundStarter);
         String[] roundNames = new String[tokens.length];
         for (int i = 0; i < tokens.length; i++) roundNames[i] = displayName(i);
         game = dealSeed == null ? new Game(totals, roundNames)
                 : new Game(totals, roundNames, new java.util.Random(dealSeed + 0x9e3779b97f4a7c15L * round));
         computerRevision = -1;
         timedWindow = -1;
-        game.player = round % totals.length;
+        game.player = roundStarter;
         round++;
         Arrays.fill(ready, false);
         Arrays.fill(delegated, false);
@@ -454,6 +458,7 @@ final class Room implements AutoCloseable {
                     .put("photo", photos[i]));
         }
         JSONObject state = game == null ? new JSONObject() : game.view(seat);
+        if (game != null && waiting() && standings == null) state.put("nextStarter", game.nextStarter(roundStarter));
         if (standings != null) {
             state.put("standings", standings);
             if (!online && dealSeed != null) state.put("dealCode", "F1-" + totals.length + "-" + Long.toHexString(dealSeed));

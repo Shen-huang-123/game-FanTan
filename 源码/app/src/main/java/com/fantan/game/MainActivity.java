@@ -504,7 +504,7 @@ public final class MainActivity extends Activity {
         button(content, "离线残局 · 6 题", false, this::showChallenges);
         button(content, "输入开局码", false, this::showDealCodeEntry);
 
-        ruleSection("开局与回合", "2～6 人使用一副含大小王的牌，每人先拿 6 张。正常回合开始时，可以直接贴手里的合法牌，也可以叫停或摸一张。直接贴牌后立即交给下家，无需摸牌。选择摸牌后，可以贴牌或弃一张。");
+        ruleSection("开局与回合", "2～6 人使用一副含大小王的牌，每人先拿 6 张。第一局由房主先手，后续由上一局手牌分最低者先手。并列最低时，从上一局首家的下家起顺时针选；牌黄时，先手顺延一位。\n\n回合开始时，可直接贴手里的合法牌，也可以叫停或摸一张。直接贴后立即交给下家，无需摸牌。选择摸牌后，可以贴牌或弃一张。");
         LinearLayout attachment = ruleSection("贴牌", "7 只能贴，不能弃。贴出手里的 7 会开启该花色的牌列。开列后可接任一端的同花色相邻点数。每回合贴一张，贴出后立即交给下家。");
         LinearLayout example = row(attachment);
         example.setGravity(Gravity.CENTER_VERTICAL);
@@ -1878,6 +1878,12 @@ public final class MainActivity extends Activity {
 
     private void showSettlement() {
         LinearLayout section = ruleSection("本局结算", state.optString("result"));
+        int nextStarter = state.optInt("nextStarter", -1);
+        if (nextStarter >= 0) {
+            String name = nextStarter == state.optInt("seat") ? "你"
+                    : state.optJSONArray("members").optJSONObject(nextStarter).optString("name");
+            label(section, "下一局由 " + name + " 先手", 14, GOLD);
+        }
         if (!disconnected) {
             LinearLayout links = row(section);
             button(links, "编辑资料", false, this::editProfile);
