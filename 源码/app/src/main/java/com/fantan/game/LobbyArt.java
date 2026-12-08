@@ -53,7 +53,11 @@ final class LobbyArt {
     }
 
     static Drawable roomBackdrop(float density, Bitmap artwork, float headerHeight) {
-        int split = Math.round(artwork.getHeight() * .31f);
+        return sceneBackdrop(density, artwork, headerHeight, .31f);
+    }
+
+    static Drawable sceneBackdrop(float density, Bitmap artwork, float headerHeight, float sceneFraction) {
+        int split = Math.round(artwork.getHeight() * sceneFraction);
         Rect scene = new Rect(0, 0, artwork.getWidth(), split);
         Rect felt = new Rect(0, split, artwork.getWidth(), artwork.getHeight());
         return drawn(density, (canvas, paint, width, height) -> {
@@ -64,6 +68,24 @@ final class LobbyArt {
             canvas.drawBitmap(artwork, felt, new RectF(0, headerHeight, width, height), paint);
             fill(paint, vertical(headerHeight, 0x68080f0d, 0x00080f0d));
             canvas.drawRect(0, 0, width, headerHeight, paint);
+        });
+    }
+
+    static Drawable matchFelt(float density) {
+        return drawn(density, (canvas, paint, width, height) -> {
+            Path edge = bezel(new RectF(1, 1, width - 1, height - 1), 13);
+            fill(paint, vertical(height, 0xe0134937, 0xe008281f));
+            canvas.drawPath(edge, paint);
+            stroke(paint, vertical(height, 0xffffdda2, 0xff8b693b, 0xffe3b873), 1.5f);
+            canvas.drawPath(edge, paint);
+            stroke(paint, vertical(height, 0x85d9b77c, 0x22d9b77c, 0x85d9b77c), .65f);
+            canvas.drawPath(bezel(new RectF(4, 4, width - 4, height - 4), 10), paint);
+            color(paint, 0x24d9b77c);
+            paint.setStrokeWidth(.6f);
+            for (int i = 1; i < 4; i++) {
+                float y = 7 + (height - 14) * i / 4;
+                canvas.drawLine(12, y, width - 12, y, paint);
+            }
         });
     }
 

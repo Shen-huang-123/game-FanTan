@@ -40,6 +40,7 @@ import android.widget.FrameLayout;
 import android.widget.HorizontalScrollView;
 import android.widget.ImageView;
 import android.widget.LinearLayout;
+import android.widget.ProgressBar;
 import android.widget.ScrollView;
 import android.widget.TextView;
 import android.widget.Toast;
@@ -65,8 +66,8 @@ public final class MainActivity extends Activity {
     private final Handler handler = new Handler(Looper.getMainLooper());
     private final ExecutorService network = Executors.newSingleThreadExecutor();
     private LinearLayout content;
-    private HorizontalScrollView boardScroll, handScroll, seatsScroll;
-    private Bitmap menuIllustration, roomIllustration;
+    private HorizontalScrollView handScroll;
+    private Bitmap menuIllustration, roomIllustration, matchIllustration;
     private final Bitmap[] portraits = new Bitmap[PORTRAIT_RESOURCES.length];
     private final LruCache<String, Bitmap> avatarCache = new LruCache<>(12);
     private Room room;
@@ -78,12 +79,13 @@ public final class MainActivity extends Activity {
     private String pendingReady;
     private int pendingRound;
     private int count = 4, selected = -1, session, latestPlaced = -1;
-    private boolean busy, disconnected, focusPlaced, immersive;
+    private boolean busy, disconnected, immersive;
     private boolean rulesVisible;
     private Game practice;
     private int lesson;
     private int practiceStep;
     private TextView turnCountdown;
+    private ProgressBar turnProgress;
     private int turnSeconds = -1;
 
     @Override public void onCreate(Bundle saved) {
@@ -191,6 +193,10 @@ public final class MainActivity extends Activity {
 
     @Override public void onConfigurationChanged(Configuration configuration) {
         super.onConfigurationChanged(configuration);
+        if (state != null && !state.optBoolean("lobby")) {
+            refresh();
+            return;
+        }
         if (immersive) {
             if (state != null && state.optBoolean("lobby")) showReadyRoom();
             else showMenu();
@@ -264,10 +270,9 @@ public final class MainActivity extends Activity {
         pendingReady = null;
         selected = -1;
         latestPlaced = -1;
-        focusPlaced = false;
         busy = disconnected = false;
         rendered = "";
-        boardScroll = handScroll = seatsScroll = null;
+        handScroll = null;
         showMenu();
     }
 
@@ -846,8 +851,7 @@ public final class MainActivity extends Activity {
         update.remove("turnSeconds");
         if (state == null || state.optInt("round") != update.optInt("round")) {
             latestPlaced = -1;
-            focusPlaced = false;
-            boardScroll = handScroll = seatsScroll = null;
+            handScroll = null;
         } else if (update.has("board") && state.has("board")) {
             JSONArray previous = state.optJSONArray("board"), next = update.optJSONArray("board");
             for (int suit = 0; suit < 4; suit++) {
@@ -855,7 +859,6 @@ public final class MainActivity extends Activity {
                 if (after.length() <= before.length()) continue;
                 latestPlaced = before.length() == 0 || before.optInt(0) != after.optInt(0)
                         ? after.optInt(0) : after.optInt(after.length() - 1);
-                focusPlaced = true;
             }
         }
         if (state != null && (state.optInt("round") != update.optInt("round")
@@ -879,53 +882,74 @@ public final class MainActivity extends Activity {
     private void refresh() {
         if (state == null) return;
         turnCountdown = null;
+        turnProgress = null;
         if (state.optBoolean("lobby")) {
             showReadyRoom();
             return;
         }
-        int boardX = boardScroll == null ? -1 : boardScroll.getScrollX();
         int handX = handScroll == null ? 0 : handScroll.getScrollX();
-        int seatsX = seatsScroll == null ? 0 : seatsScroll.getScrollX();
         ScrollView table = scrollPage();
+        table.setBackground(null);
+        content.setPadding(dp(10), 0, dp(10), dp(6));
+        float density = getResources().getDisplayMetrics().density;
+        int height = getResources().getConfiguration().screenHeightDp;
+        int banner = Math.max(60, Math.min(144, height * 16 / 100));
         LinearLayout screen = new LinearLayout(this);
         screen.setOrientation(LinearLayout.VERTICAL);
-        screen.setBackgroundColor(TABLE);
+        if (matchIllustration == null) {
+            matchIllustration = BitmapFactory.decodeResource(getResources(), R.drawable.match_backdrop);
+        }
+        screen.setBackground(LobbyArt.sceneBackdrop(density, matchIllustration, dp(banner), .19f));
         screen.addView(table, new LinearLayout.LayoutParams(-1, 0, 1));
         LinearLayout controls = new LinearLayout(this);
         controls.setOrientation(LinearLayout.VERTICAL);
-        controls.setPadding(dp(14), 0, dp(14), dp(6));
+        controls.setPadding(dp(10), 0, dp(10), dp(9));
         screen.addView(controls, new LinearLayout.LayoutParams(-1, -2));
         setContentView(screen);
         LinearLayout title = row(content);
-        title.setGravity(Gravity.CENTER_VERTICAL);
-        TextView tableTitle = label(title, "贴7", 25, GOLD);
+        title.setGravity(Gravity.TOP);
+        title.setBaselineAligned(false);
+        title.setPadding(0, dp(4), 0, 0);
+        title.setLayoutParams(new LinearLayout.LayoutParams(-1, dp(banner)));
+        TextView tableTitle = label(title, "贴7", 20, GOLD);
         tableTitle.setTypeface(Typeface.DEFAULT, Typeface.BOLD);
-        tableTitle.setLayoutParams(new LinearLayout.LayoutParams(0, -2, 1));
-        button(title, "退出", false, this::leave);
-        if (disconnected) label(content, "连接中断 · 正在重连", 16, 0xffffbd80);
+        tableTitle.setPadding(dp(9), 0, dp(9), 0);
+        tableTitle.setGravity(Gravity.CENTER);
+        tableTitle.setLayoutParams(new LinearLayout.LayoutParams(-2, dp(42)));
+        tableTitle.setBackground(LobbyArt.roomPlate(density, true));
+        stat(title, "第 " + state.optInt("round") + " 局");
+        stat(title, "牌堆 " + state.optInt("remaining"));
+        View spacer = new View(this);
+        title.addView(spacer, new LinearLayout.LayoutParams(0, 1, 1));
+        Button exit = button(title, "退出", false, this::leave);
+        exit.setMinHeight(0);
+        exit.getLayoutParams().height = dp(44);
+        exit.setBackground(menuRipple(LobbyArt.roomPlate(density, false)));
+        if (disconnected) label(content, "连接中断 · 正在重连", 14, 0xffffbd80);
 
         int seat = state.optInt("seat"), turn = state.optInt("turn");
         String phase = state.optString("phase");
-        LinearLayout counters = row(content);
-        counters.setGravity(Gravity.CENTER_VERTICAL);
-        stat(counters, "第 " + state.optInt("round") + " 局");
-        stat(counters, "牌堆 " + state.optInt("remaining"));
         renderSeats(seat, turn, phase);
-        renderBoard();
+        renderBoard(Math.max(34, Math.min(72, height / (height < 640 ? 14 : 12))));
 
         if (!phase.equals("OVER")) showRecentMove(controls);
 
-        label(controls, "你的手牌", 15, GOLD);
+        TextView handTitle = label(controls, "你的手牌", 12, GOLD);
+        handTitle.setPadding(dp(3), dp(2), 0, 0);
         JSONArray hand = state.optJSONArray("hand");
         JSONArray legal = state.optJSONArray("placeable");
         handScroll = scroller(controls);
         LinearLayout handRow = new LinearLayout(this);
-        handRow.setPadding(dp(1), dp(4), dp(1), dp(4));
+        handRow.setBaselineAligned(false);
+        handRow.setPadding(dp(2), dp(5), dp(2), dp(3));
         handScroll.addView(handRow);
         boolean selectable = phase.equals("PLAY") && seat == turn && !disconnected;
         for (int i = 0; i < hand.length(); i++) {
             int card = hand.optInt(i);
-            card(handRow, card, true, selectable, selectable && containsCard(legal, card));
+            TextView tile = card(handRow, card, true, selectable, selectable && containsCard(legal, card));
+            int width = getResources().getConfiguration().screenWidthDp;
+            tile.getLayoutParams().width = dp(Math.max(37, Math.min(56, (width - 24) / 7 - 4)));
+            tile.getLayoutParams().height = dp(height < 640 ? 55 : 65);
         }
 
         if (phase.equals("OVER")) {
@@ -939,54 +963,53 @@ public final class MainActivity extends Activity {
             label(controls, "等待 " + next, 16, MUTED);
         }
 
-        if (boardX < 0) {
-            HorizontalScrollView scroll = boardScroll;
-            scroll.post(() -> scroll.scrollTo((13 * dp(29) - scroll.getWidth()) / 2, 0));
-        } else restoreScroll(boardScroll, boardX);
-        int destination = legal != null && containsCard(legal, selected) ? selected : -1;
-        if (focusPlaced || destination >= 0) {
-            HorizontalScrollView scroll = boardScroll;
-            int cardStart = ((destination >= 0 ? destination : latestPlaced) % 13) * dp(29);
-            scroll.post(() -> {
-                int x = scroll.getScrollX();
-                if (cardStart < x) scroll.scrollTo(cardStart, 0);
-                else if (cardStart + dp(29) > x + scroll.getWidth()) {
-                    scroll.scrollTo(cardStart + dp(29) - scroll.getWidth(), 0);
-                }
-            });
-            focusPlaced = false;
-        }
         restoreScroll(handScroll, handX);
-        if (phase.equals("OVER")) restoreScroll(seatsScroll, seatsX);
     }
 
     private void updateTurnCountdown() {
         if (turnCountdown == null) return;
-        turnCountdown.setText(turnSeconds < 0 ? "" : "剩余 " + turnSeconds + " 秒");
-        turnCountdown.setTextColor(turnSeconds >= 0 && turnSeconds <= 10 ? 0xffffa69d : GOLD);
+        int color = turnSeconds >= 0 && turnSeconds <= 10 ? 0xffffa69d : GOLD;
+        turnCountdown.setText(turnSeconds < 0 ? "行动中" : turnSeconds + " 秒");
+        turnCountdown.setTextColor(color);
+        turnProgress.setProgressTintList(ColorStateList.valueOf(color));
+        turnProgress.setProgress(Math.max(0, turnSeconds));
     }
 
     private void showRecentMove(LinearLayout controls) {
         LinearLayout section = row(controls);
         section.setGravity(Gravity.CENTER_VERTICAL);
-        section.setPadding(dp(8), dp(4), dp(8), dp(4));
-        section.setBackground(panel(0xff233c32, 0xff15261f, GOLD_DIM, 8));
+        section.setBaselineAligned(false);
+        section.setPadding(dp(8), dp(2), dp(8), dp(2));
+        section.setBackground(LobbyArt.roomPlate(getResources().getDisplayMetrics().density, false));
         LinearLayout discardSlot = new LinearLayout(this);
-        discardSlot.setOrientation(LinearLayout.VERTICAL);
-        discardSlot.setGravity(Gravity.CENTER_HORIZONTAL);
-        section.addView(discardSlot, new LinearLayout.LayoutParams(dp(72), -2));
-        label(discardSlot, "最近弃牌", 12, GOLD);
+        discardSlot.setGravity(Gravity.CENTER_VERTICAL);
+        section.addView(discardSlot, new LinearLayout.LayoutParams(dp(88), -2));
+        label(discardSlot, "弃牌", 11, GOLD).setPadding(0, 0, dp(5), 0);
         int discard = state.optInt("discard", -1);
         if (discard >= 0) card(discardSlot, discard, false, false, true);
         else label(discardSlot, "—", 18, MUTED);
         LinearLayout log = new LinearLayout(this);
         log.setOrientation(LinearLayout.VERTICAL);
         section.addView(log, new LinearLayout.LayoutParams(0, -2, 1));
-        label(log, "最近动作", 12, GOLD);
         JSONArray history = state.optJSONArray("history");
         if (history == null) addMoveLine(log, state);
         else if (history.length() == 0) label(log, "等候首个动作", 12, MUTED);
-        else for (int i = history.length() - 1; i >= 0; i--) addMoveLine(log, history.optJSONObject(i));
+        else {
+            for (int i = history.length() - 1; i >= Math.max(0, history.length() - 2); i--) {
+                addMoveLine(log, history.optJSONObject(i));
+            }
+            if (history.length() > 2) button(section, "更多", false, () -> showMoveHistory(history));
+        }
+    }
+
+    private void showMoveHistory(JSONArray history) {
+        LinearLayout list = new LinearLayout(this);
+        list.setOrientation(LinearLayout.VERTICAL);
+        list.setPadding(dp(20), dp(12), dp(20), dp(12));
+        list.setBackgroundColor(TABLE);
+        for (int i = history.length() - 1; i >= 0; i--) addMoveLine(list, history.optJSONObject(i));
+        new AlertDialog.Builder(this).setTitle("最近动作").setView(list)
+                .setPositiveButton("关闭", null).show();
     }
 
     private void addMoveLine(LinearLayout log, JSONObject move) {
@@ -1165,23 +1188,20 @@ public final class MainActivity extends Activity {
     }
 
     private void stat(LinearLayout row, String value) {
-        TextView chip = label(row, value, 15, GOLD);
-        chip.setPadding(dp(12), dp(6), dp(12), dp(6));
-        chip.setBackground(panel(0xff572931, 0xff351e24, GOLD_DIM, 9));
+        TextView chip = label(row, value, 12, INK);
+        chip.setPadding(dp(6), dp(4), dp(6), dp(4));
+        chip.setBackground(LobbyArt.roomPlate(getResources().getDisplayMetrics().density, true));
         LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(-2, -2);
-        params.setMargins(0, 0, dp(6), dp(8));
+        params.gravity = Gravity.TOP;
+        params.setMargins(dp(4), dp(7), 0, 0);
         chip.setLayoutParams(params);
     }
 
     private void renderSeats(int seat, int turn, String phase) {
         JSONArray players = state.optJSONArray("players");
         JSONArray members = state.optJSONArray("members");
-        seatsScroll = scroller(content);
-        LinearLayout seats = new LinearLayout(this);
-        seatsScroll.addView(seats);
-        int visibleSeats = Math.min(4, players.length());
-        int seatWidth = Math.min(dp(100),
-                (getResources().getDisplayMetrics().widthPixels - dp(28)) / visibleSeats - dp(5));
+        LinearLayout seats = row(content);
+        int avatarSize = players.length() > 4 ? 31 : 37;
         for (int i = 0; i < players.length(); i++) {
             JSONObject player = players.optJSONObject(i);
             JSONObject member = members.optJSONObject(i);
@@ -1191,67 +1211,75 @@ public final class MainActivity extends Activity {
             LinearLayout badge = new LinearLayout(this);
             badge.setOrientation(LinearLayout.VERTICAL);
             badge.setGravity(Gravity.CENTER_HORIZONTAL);
-            badge.setPadding(dp(4), dp(6), dp(4), dp(5));
-            badge.setBackground(panel(active ? 0xff733438 : 0xff30322a, TABLE, active ? GOLD : GOLD_DIM, 10));
-            LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(seatWidth, -2);
-            params.setMargins(0, 0, dp(5), dp(8));
+            badge.setPadding(dp(3), dp(4), dp(3), dp(4));
+            badge.setBackground(panel(active ? 0xff671e2b : 0xf0204031,
+                    active ? 0xff351018 : 0xf0082119, active ? 0xfff5cd83 : 0xff8b734d, 10));
+            LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(0, -2, 1);
+            params.setMargins(0, 0, i == players.length() - 1 ? 0 : dp(3), dp(5));
             seats.addView(badge, params);
             ImageView portrait = avatarView(member.optInt("avatar"), member.optString("photo"), i == seat ? "你的头像" : null);
-            badge.addView(portrait, new LinearLayout.LayoutParams(dp(42), dp(42)));
-            TextView nameView = label(badge, name, 12, INK);
+            FrameLayout ring = new FrameLayout(this);
+            if (active) ring.setBackground(panel(0xffffe0a0, 0xffb77b3d, GOLD, avatarSize));
+            ring.addView(portrait, new FrameLayout.LayoutParams(dp(avatarSize), dp(avatarSize), Gravity.CENTER));
+            badge.addView(ring, new LinearLayout.LayoutParams(dp(avatarSize + 4), dp(avatarSize + 4)));
+            TextView nameView = label(badge, name, 11, INK);
+            nameView.setPadding(0, 0, 0, 0);
             nameView.setSingleLine(true);
             nameView.setEllipsize(TextUtils.TruncateAt.END);
             nameView.setGravity(Gravity.CENTER);
-            String status = phase.equals("OVER") ? member.optBoolean("ready") ? " · 已准备" : " · 未准备" : "";
-            label(badge, details + status, 10, MUTED).setGravity(Gravity.CENTER);
-            label(badge, "累计 " + player.optInt("total"), 11, active ? GOLD : MUTED).setGravity(Gravity.CENTER);
-            TextView time = label(badge, "", 11, GOLD);
+            nameView.setContentDescription(name);
+            TextView stats = label(badge, details + (active || phase.equals("OVER")
+                    ? " / " + player.optInt("total") : ""), 10, INK);
+            stats.setPadding(0, 0, 0, 0);
+            stats.setGravity(Gravity.CENTER);
+            stats.setContentDescription(details + "，累计 " + player.optInt("total") + " 点");
+            String status = phase.equals("OVER") ? member.optBoolean("ready") ? "已准备" : "未准备"
+                    : "累计 " + player.optInt("total");
+            TextView time = label(badge, status, 9, MUTED);
+            time.setPadding(0, 0, 0, 0);
             time.setGravity(Gravity.CENTER);
+            ProgressBar progress = new ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal);
+            progress.setMax(60);
+            progress.setVisibility(active ? View.VISIBLE : View.INVISIBLE);
+            badge.addView(progress, new LinearLayout.LayoutParams(-1, dp(5)));
             if (active) {
                 turnCountdown = time;
+                turnProgress = progress;
                 updateTurnCountdown();
-                HorizontalScrollView scroll = seatsScroll;
-                scroll.post(() -> {
-                    int left = badge.getLeft();
-                    int right = badge.getRight();
-                    int x = scroll.getScrollX();
-                    if (left < x) scroll.scrollTo(left, 0);
-                    else if (right > x + scroll.getWidth()) scroll.scrollTo(right - scroll.getWidth(), 0);
-                });
             }
         }
     }
 
-    private void renderBoard() {
-        LinearLayout felt = row(content);
-        felt.setPadding(dp(6), dp(6), dp(6), dp(6));
-        felt.setBackground(panel(0xff164838, 0xff0b2e22, GOLD, 16));
-        LinearLayout marks = new LinearLayout(this);
-        marks.setOrientation(LinearLayout.VERTICAL);
-        felt.addView(marks, new LinearLayout.LayoutParams(dp(25), -2));
-        boardScroll = scroller(felt);
-        boardScroll.setLayoutParams(new LinearLayout.LayoutParams(0, -2, 1));
-        LinearLayout lanes = new LinearLayout(this);
-        lanes.setOrientation(LinearLayout.VERTICAL);
-        boardScroll.addView(lanes);
+    private void renderBoard(int rowHeight) {
+        LinearLayout felt = new LinearLayout(this);
+        felt.setOrientation(LinearLayout.VERTICAL);
+        felt.setPadding(dp(7), dp(7), dp(7), dp(7));
+        felt.setBackground(LobbyArt.matchFelt(getResources().getDisplayMetrics().density));
+        content.addView(felt, new LinearLayout.LayoutParams(-1, -2));
         JSONArray board = state.optJSONArray("board");
         JSONArray legal = disconnected ? null : state.optJSONArray("placeable");
         for (int suit = 0; suit < 4; suit++) {
             JSONArray cards = board.optJSONArray(suit);
-            TextView marker = label(marks, SUITS[suit], 19, suit % 2 == 1 ? 0xffffa290 : GOLD);
-            marker.setGravity(Gravity.CENTER);
-            marker.setLayoutParams(new LinearLayout.LayoutParams(-1, dp(44)));
-            LinearLayout line = row(lanes);
+            LinearLayout line = row(felt);
             line.setGravity(Gravity.CENTER_VERTICAL);
-            line.setLayoutParams(new LinearLayout.LayoutParams(-2, dp(44)));
+            line.setBaselineAligned(false);
+            line.setLayoutParams(new LinearLayout.LayoutParams(-1, dp(rowHeight)));
+            TextView marker = label(line, SUITS[suit] + "\ufe0e", 18, suit % 2 == 1 ? 0xffff9a98 : GOLD);
+            marker.setGravity(Gravity.CENTER);
+            marker.setLayoutParams(new LinearLayout.LayoutParams(dp(24), -1));
+            marker.setPadding(0, 0, 0, 0);
             for (int rank = 0; rank < 13; rank++) {
                 int id = suit * 13 + rank;
                 if (containsCard(cards, id)) {
-                    card(line, id, false, false, id == latestPlaced);
+                    TextView tile = card(line, id, false, false, id == latestPlaced);
+                    LinearLayout.LayoutParams tileParams = new LinearLayout.LayoutParams(0, dp(rowHeight - 6), 1);
+                    tileParams.setMargins(dp(1), 0, dp(1), 0);
+                    tile.setLayoutParams(tileParams);
                 } else {
                     TextView slot = label(line, rank == 6 ? "7" : "·", 12, rank == 6 ? GOLD : 0xff74957f);
                     slot.setGravity(Gravity.CENTER);
-                    slot.setLayoutParams(new LinearLayout.LayoutParams(dp(29), dp(36)));
+                    slot.setLayoutParams(new LinearLayout.LayoutParams(0, dp(rowHeight - 6), 1));
+                    slot.setPadding(0, 0, 0, 0);
                     if (legal != null && containsCard(legal, id) && (selected < 0 || selected == id)) {
                         slot.setText(cardName(id).substring(1));
                         slot.setTextColor(INK);
@@ -1275,30 +1303,40 @@ public final class MainActivity extends Activity {
             case "FOURTH": hint = "出第四张同点数牌，改由两张顶牌的玩家补摸"; break;
             default: return;
         }
-        label(controls, hint, 14, GOLD);
+        TextView instruction = label(controls, hint, 12, GOLD);
+        instruction.setGravity(Gravity.CENTER);
+        instruction.setPadding(0, dp(3), 0, dp(2));
         LinearLayout line = row(controls);
         switch (phase) {
             case "READY":
-                button(line, "摸牌", true, () -> move("draw"));
-                button(line, "叫停", false, () -> move("stop"));
+                matchAction(line, "摸牌", true, () -> move("draw"));
+                matchAction(line, "叫停", false, () -> move("stop"));
                 break;
             case "PLAY":
                 if (selected >= 0) {
-                    if (containsCard(state.optJSONArray("placeable"), selected)) button(line, "贴牌", true, () -> move("place"));
+                    if (containsCard(state.optJSONArray("placeable"), selected)) matchAction(line, "贴牌", true, () -> move("place"));
                     if (!state.optBoolean("attached") && Game.canDiscard(selected)) {
-                        button(line, "弃牌", false, () -> move("discard"));
+                        matchAction(line, "弃牌", false, () -> move("discard"));
                     }
                 }
-                if (state.optBoolean("attached")) button(line, "结束回合", false, () -> move("finish"));
+                if (state.optBoolean("attached")) matchAction(line, "结束回合", false, () -> move("finish"));
                 break;
             case "PAIR":
             case "FOURTH":
-                button(line, phase.equals("PAIR") ? "两张顶牌" : "第四张顶牌", true,
+                matchAction(line, phase.equals("PAIR") ? "两张顶牌" : "第四张顶牌", true,
                         () -> move(phase.equals("PAIR") ? "pair" : "fourth"));
-                button(line, "跳过", false, () -> move("pass"));
+                matchAction(line, "跳过", false, () -> move("pass"));
                 break;
             default: break;
         }
+    }
+
+    private void matchAction(LinearLayout line, String title, boolean primary, Runnable click) {
+        Button control = button(line, title, primary, click);
+        LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(0, dp(49), 1);
+        params.setMargins(dp(2), 0, dp(2), 0);
+        control.setLayoutParams(params);
+        control.setBackground(menuRipple(LobbyArt.roomPlate(getResources().getDisplayMetrics().density, primary)));
     }
 
     private boolean containsCard(JSONArray cards, int card) {
@@ -1314,26 +1352,28 @@ public final class MainActivity extends Activity {
         return SUITS[card / 13] + ranks[Game.rank(card)];
     }
 
-    private void card(LinearLayout line, int card, boolean inHand, boolean selectable, boolean highlight) {
+    private TextView card(LinearLayout line, int card, boolean inHand, boolean selectable, boolean highlight) {
         int color = card == 53 || (card < 52 && card / 13 % 2 == 1) ? 0xffa63136 : 0xff182321;
         boolean picked = selectable && selected == card;
-        String face = card >= 52 ? cardName(card) : cardName(card).substring(1) + "\n" + SUITS[card / 13];
+        String face = card >= 52 ? cardName(card) : cardName(card).substring(1) + "\n" + SUITS[card / 13] + "\ufe0e";
         TextView tile = label(line, face, inHand ? 17 : 12, color);
         tile.setContentDescription(cardName(card));
         tile.setTypeface(Typeface.create("serif", Typeface.BOLD));
         tile.setIncludeFontPadding(false);
         tile.setPadding(0, 0, 0, 0);
         LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(dp(inHand ? 47 : 27), dp(inHand ? 64 : 36));
-        params.setMargins(0, dp(picked ? 0 : 4), dp(inHand ? 5 : 2), dp(picked ? 4 : 0));
+        params.setMargins(0, dp(picked ? 0 : 5), dp(inHand ? 4 : 2), dp(picked ? 5 : 0));
         tile.setLayoutParams(params);
         tile.setGravity(Gravity.CENTER);
         tile.setBackground(panel(picked ? 0xffffe0a0 : 0xfffff4dd, 0xffebd6b5,
                 picked || highlight ? 0xffe49a27 : 0xffbba073, inHand ? 7 : 4));
+        if (inHand) tile.setElevation(dp(picked ? 4 : 2));
         if (selectable) tile.setOnClickListener(view -> {
             if (busy) return;
             selected = selected == card ? -1 : card;
             accept(state);
         });
+        return tile;
     }
 
     private void toast(String message) { Toast.makeText(this, message, Toast.LENGTH_SHORT).show(); }
