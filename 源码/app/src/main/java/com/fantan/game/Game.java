@@ -339,12 +339,13 @@ final class Game {
             case PLAY:
                 Integer best = null;
                 int bestScore = Integer.MAX_VALUE;
+                int[] exposed = exposedRanks();
                 for (int card : new ArrayList<>(hand)) {
                     if (action(player, "place", card)) return;
                     if (!canDiscard(card)) continue;
                     List<Integer> remainder = new ArrayList<>(hand);
                     remainder.remove(Integer.valueOf(card));
-                    int candidate = score(remainder);
+                    int candidate = discardValue(remainder, card, exposed);
                     if (candidate < bestScore) {
                         best = card;
                         bestScore = candidate;
@@ -352,10 +353,53 @@ final class Game {
                 }
                 if (best != null) action(player, "discard", best);
                 break;
-            case PAIR: action(player, "pair", -1); break;
-            case FOURTH: action(player, "fourth", -1); break;
+            case PAIR:
+            case FOURTH:
+                boolean fourth = phase == Phase.FOURTH;
+                List<Integer> remainder = new ArrayList<>(hand);
+                removeMatches(remainder, fourth ? 1 : 2);
+                int saved = score(hand) - score(remainder);
+                boolean letOriginalDraw = fourth && saved <= 2
+                        && hands.get(original).size() < hands.get(pair).size();
+                action(player, saved <= 0 || letOriginalDraw ? "pass" : fourth ? "fourth" : "pair", -1);
+                break;
             default: break;
         }
+    }
+
+    private int[] exposedRanks() {
+        int[] exposed = new int[16];
+        for (JSONObject event : history) {
+            int card = event.optInt("moveCard", -1);
+            if (card < 0) continue;
+            switch (event.optString("moveKind")) {
+                case "discard":
+                case "place":
+                case "fourth": exposed[rank(card)]++; break;
+                case "pair": exposed[rank(card)] += 2; break;
+                default: break;
+            }
+        }
+        return exposed;
+    }
+
+    private int discardValue(List<Integer> hand, int discardedCard, int[] exposed) {
+        int value = score(hand) * 2;
+        int[] counts = rankCounts(hand);
+        for (int r = 1; r <= 13; r++) {
+            if (r == 7 || counts[r] < 2 || counts[r] + exposed[r] >= 4) continue;
+            value -= deck.size() > 5 ? 5 : 2;
+        }
+        for (int card : hand) {
+            if (card >= 52) continue;
+            int suit = card / 13, rank = rank(card);
+            int distance = low[suit] == 0 ? Math.abs(rank - 7)
+                    : Math.min(Math.abs(rank - low[suit]), Math.abs(rank - high[suit]));
+            if (distance <= 2) value--;
+        }
+        int rank = rank(discardedCard);
+        if (exposed[rank] + counts[rank] <= 1 && rank <= 13) value++;
+        return value;
     }
 
     private boolean shouldCallStop() {

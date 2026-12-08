@@ -1306,11 +1306,28 @@ public final class MainActivity extends Activity {
         handPanel.setPadding(dp(3), 0, dp(3), dp(3));
         handPanel.setBackground(LobbyArt.matchFelt(density, false));
         (settled ? content : controls).addView(handPanel);
-        TextView handTitle = label(handPanel, "你的手牌", 12, INK);
+        LinearLayout handHeader = row(handPanel);
+        handHeader.setGravity(Gravity.CENTER_VERTICAL);
+        TextView handTitle = label(handHeader, "你的手牌", 12, INK);
         handTitle.setPadding(dp(10), dp(2), dp(10), dp(2));
         handTitle.setLayoutParams(new LinearLayout.LayoutParams(-2, -2));
         handTitle.setBackground(LobbyArt.roomPlate(density, true));
+        handHeader.addView(new View(this), new LinearLayout.LayoutParams(0, 1, 1));
+        boolean byRank = playPreferences().getBoolean("sortHandByRank", false);
+        Button sort = button(handHeader, byRank ? "按点数" : "按花色", false, () -> {
+            playPreferences().edit().putBoolean("sortHandByRank", !byRank).apply();
+            handScroll = null;
+            refresh();
+        });
+        sort.setContentDescription(byRank ? "按点数" : "按花色");
+        sort.setTextSize(12);
+        sort.setPadding(dp(10), 0, dp(10), 0);
+        sort.setLayoutParams(new LinearLayout.LayoutParams(-2, dp(29)));
+        sort.setBackground(menuRipple(LobbyArt.matchToolbarButton(density, false)));
         JSONArray hand = state.optJSONArray("hand");
+        java.util.List<Integer> sorted = new java.util.ArrayList<>();
+        for (int i = 0; i < hand.length(); i++) sorted.add(hand.optInt(i));
+        if (byRank) java.util.Collections.sort(sorted, (first, second) -> Integer.compare(Game.rank(first), Game.rank(second)));
         JSONArray legal = state.optJSONArray("placeable");
         handScroll = scroller(handPanel);
         LinearLayout handRow = new LinearLayout(this);
@@ -1318,8 +1335,7 @@ public final class MainActivity extends Activity {
         handRow.setPadding(dp(2), dp(5), dp(2), dp(3));
         handScroll.addView(handRow);
         boolean yourTurn = seat == turn && !disconnected && !delegated && !voting;
-        for (int i = 0; i < hand.length(); i++) {
-            int card = hand.optInt(i);
+        for (int card : sorted) {
             boolean placeable = containsCard(legal, card);
             boolean selectable = yourTurn && (phase.equals("PLAY") || phase.equals("READY") && placeable);
             TextView tile = card(handRow, card, true, selectable, selectable && placeable);
@@ -1677,6 +1693,8 @@ public final class MainActivity extends Activity {
             line.setLayoutParams(params);
         }
         lobbyButton(content, "返回首页", LobbyArt.Symbol.BACK, true, this::leave);
+        int rounds = state.optInt("round");
+        lobbyButton(content, "分享战绩图", LobbyArt.Symbol.CARDS, false, () -> shareStandings(rounds, standings));
     }
 
     private JSONArray savedResults() {
@@ -1720,8 +1738,24 @@ public final class MainActivity extends Activity {
                 label(list, "第 " + player.optInt("rank") + " 名  " + player.optString("name")
                         + "  ·  " + player.optInt("total") + " 点", 13, INK);
             }
+            button(list, "分享战绩图", false, () -> shareStandings(entry.optInt("round"), standings));
         }
         new AlertDialog.Builder(this).setTitle("本机战绩").setView(scroll).setPositiveButton("关闭", null).show();
+    }
+
+    private void shareStandings(int rounds, JSONArray standings) {
+        network.submit(() -> {
+            try {
+                Uri image = StandingsShare.build(this, rounds, standings);
+                handler.post(() -> {
+                    if (isFinishing() || isDestroyed()) return;
+                    try { startActivity(StandingsShare.chooser(this, image)); }
+                    catch (ActivityNotFoundException ignored) { toast("没有可用的分享应用"); }
+                });
+            } catch (IOException | RuntimeException error) {
+                handler.post(() -> { if (!isDestroyed()) toast("生成战绩图失败"); });
+            }
+        });
     }
 
     private void showReadyRoom() {
