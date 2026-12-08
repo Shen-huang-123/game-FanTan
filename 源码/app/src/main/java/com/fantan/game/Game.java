@@ -3,6 +3,7 @@ package com.fantan.game;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
+import java.util.Random;
 import org.json.JSONArray;
 import org.json.JSONException;
 import org.json.JSONObject;
@@ -26,12 +27,16 @@ final class Game {
     long turnWindow;
 
     Game(int[] totals, String[] names) {
+        this(totals, names, new Random());
+    }
+
+    Game(int[] totals, String[] names, Random random) {
         this.totals = totals;
         startingTotals = totals.clone();
         this.names = names;
         for (int ignored : totals) hands.add(new ArrayList<>());
         for (int card = 0; card < 54; card++) deck.add(card);
-        Collections.shuffle(deck);
+        Collections.shuffle(deck, random);
         for (int i = 0; i < 6; i++) for (List<Integer> hand : hands) hand.add(take());
         phase = Phase.READY;
     }

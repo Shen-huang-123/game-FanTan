@@ -95,6 +95,8 @@ public final class MainActivity extends Activity {
     private boolean foreground;
     private boolean rulesVisible;
     private Game practice;
+    private Endgame endgame;
+    private Game challenge;
     private int lesson;
     private int practiceStep;
     private TextView turnCountdown;
@@ -451,6 +453,7 @@ public final class MainActivity extends Activity {
 
     private void showRules() {
         practice = null;
+        endgame = null;
         rulesVisible = true;
         page();
         LinearLayout bar = row(content);
@@ -460,6 +463,8 @@ public final class MainActivity extends Activity {
         title.setLayoutParams(new LinearLayout.LayoutParams(0, -2, 1));
         button(bar, "返回首页", false, this::showMenu);
         button(content, "动手练习 · 4 关", true, () -> startPractice(0));
+        button(content, "离线残局 · 6 题", false, this::showChallenges);
+        button(content, "输入开局码", false, this::showDealCodeEntry);
 
         ruleSection("开局与回合", "2～6 人使用一副含大小王的牌，每人先拿 6 张。正常回合开始时，可以直接贴手里的合法牌，也可以叫停或摸一张。直接贴牌后立即交给下家，无需摸牌。选择摸牌后，可以贴牌或弃一张。");
         LinearLayout attachment = ruleSection("贴牌", "7 只能贴，不能弃。贴出手里的 7 会开启该花色的牌列。开列后可接任一端的同花色相邻点数。每回合贴一张，贴出后立即交给下家。");
@@ -472,6 +477,93 @@ public final class MainActivity extends Activity {
         ruleSection("叫停与结算", "累计点数从 0 开始。叫停者是唯一最低分才赢。如果有人手牌分低于或等于叫停者，叫停者向这些对手每人赔 12 点。\n\n叫停成功时，双人局的对手赔 1 点。三至六人局中，并列最高的对手各赔与对手人数相同的点数，并列最低的各赔 1 点。中间档赔 1 点加上手牌分比该对手低的对手人数。所有对手同分时，统一按最高档赔。");
         ruleSection("叫停成功举例", "以下按对手手牌分从高到低列出赔付。\n双人局　12 → 1 点\n三人局　12、8 → 2、1 点\n四人局　12、12、8 → 3、3、1 点\n五人局　15、12、12、8 → 4、2、2、1 点\n六人局　18、18、12、8、8 → 5、5、3、1、1 点");
         ruleSection("牌黄", "摸到最后一张牌时立即结束本局，无人获胜，累计点数不变。");
+    }
+
+    private void showChallenges() {
+        endgame = null;
+        rulesVisible = true;
+        page();
+        button(content, "返回规则", false, this::showRules);
+        LinearLayout list = ruleSection("离线残局", "选一道题，试试不同的出牌决定。");
+        for (Endgame item : Endgame.values()) {
+            button(list, item.title, false, () -> startChallenge(item));
+        }
+    }
+
+    private void startChallenge(Endgame item) {
+        endgame = item;
+        challenge = item.setup();
+        showChallenge("");
+    }
+
+    private void showChallenge(String feedback) {
+        page();
+        button(content, "返回残局列表", false, this::showChallenges);
+        LinearLayout section = ruleSection(endgame.title, endgame.prompt);
+        if (!feedback.isEmpty()) {
+            label(section, feedback, 15, GOLD);
+            button(section, "再试一次", true, () -> startChallenge(endgame));
+            return;
+        }
+        if (challenge.low[1] > 0) {
+            LinearLayout board = row(section);
+            for (int r = challenge.low[1]; r <= challenge.high[1]; r++) card(board, 12 + r, false, false, true);
+        }
+        LinearLayout hand = row(section);
+        for (int id : challenge.hands.get(challenge.player)) {
+            TextView tile = card(hand, id, true, false, false);
+            if (endgame == Endgame.OPEN || endgame == Endgame.EDGE || endgame == Endgame.LAST) {
+                tile.setOnClickListener(view -> tryChallenge("place", id));
+            }
+        }
+        switch (endgame) {
+            case PAIR:
+            case FOURTH:
+                card(row(section), challenge.discarded, false, false, true);
+                button(section, endgame == Endgame.PAIR ? "两张顶牌" : "出第四张", true,
+                        () -> tryChallenge(endgame == Endgame.PAIR ? "pair" : "fourth", -1));
+                button(section, "跳过", false, () -> tryChallenge("pass", -1));
+                break;
+            case TIE:
+                button(section, "叫停", false, () -> tryChallenge("stop", -1));
+                button(section, "摸牌", true, () -> tryChallenge("draw", -1));
+                break;
+            default:
+                button(section, "摸牌", false, () -> tryChallenge("draw", -1));
+        }
+    }
+
+    private void tryChallenge(String action, int card) {
+        boolean accepted = challenge.action(challenge.player, action, card);
+        boolean solved = endgame.metGoal(challenge, action, accepted);
+        String headline = solved ? "目标达成。" : accepted && challenge.phase == Game.Phase.OVER
+                ? challenge.result + "。" : "这一步没有达成目标。";
+        showChallenge(headline + endgame.explanation);
+    }
+
+    private void showDealCodeEntry() {
+        EditText input = new EditText(this);
+        input.setSingleLine(true);
+        input.setHint("F1-人数-开局码");
+        AlertDialog dialog = new AlertDialog.Builder(this).setTitle("输入开局码")
+                .setMessage("用同一副初始手牌和牌堆开始单机。发牌后会替换旧单机存档。")
+                .setView(input).setNegativeButton("取消", null).setPositiveButton("准备开局", null).create();
+        dialog.show();
+        dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(view -> {
+            String code = input.getText().toString().trim().toUpperCase(java.util.Locale.ROOT);
+            if (!code.matches("F1-[2-6]-[0-9A-F]{1,16}")) {
+                input.setError("请输入完整的 F1 开局码");
+                return;
+            }
+            try {
+                long seed = Long.parseLong(code.substring(5), 16);
+                count = code.charAt(3) - '0';
+                dialog.dismiss();
+                create(false, seed);
+            } catch (NumberFormatException error) {
+                input.setError("开局码无效");
+            }
+        });
     }
 
     private void startPractice(int index) {
@@ -925,9 +1017,14 @@ public final class MainActivity extends Activity {
     }
 
     private void create(boolean online) {
+        create(online, null);
+    }
+
+    private void create(boolean online, Long seed) {
         if (busy) return;
         try {
             room = new Room(count, online, fastComputers());
+            if (seed != null) room.setDealSeed(seed);
             savedSoloKey = "";
             local("");
             if (online) {
@@ -1507,19 +1604,24 @@ public final class MainActivity extends Activity {
     }
 
     private void showMoveHistory() {
+        showRoundLog(false);
+    }
+
+    private void showRoundLog(boolean review) {
         LinearLayout list = new LinearLayout(this);
         list.setOrientation(LinearLayout.VERTICAL);
         list.setPadding(dp(20), dp(12), dp(20), dp(12));
         list.setBackgroundColor(TABLE);
         ScrollView scroll = new ScrollView(this);
         scroll.addView(list);
-        AlertDialog dialog = new AlertDialog.Builder(this).setTitle("本局公开记录").setView(scroll)
+        AlertDialog dialog = new AlertDialog.Builder(this).setTitle(review ? "本局复盘" : "本局公开记录").setView(scroll)
                 .setPositiveButton("关闭", null).show();
         label(list, "正在读取…", 14, MUTED);
         int round = state.optInt("round");
+        JSONObject finalState = review ? state : null;
         if (room != null) {
-            try { renderMoveHistory(list, room.publicHistory(round)); }
-            catch (JSONException ignored) { renderMoveHistory(list, null); }
+            try { renderMoveHistory(list, room.publicHistory(round), finalState); }
+            catch (JSONException ignored) { renderMoveHistory(list, null, finalState); }
         } else {
             String address = host, ticket = token;
             network.submit(() -> {
@@ -1531,29 +1633,54 @@ public final class MainActivity extends Activity {
                     history = null;
                 }
                 JSONObject result = history;
-                handler.post(() -> { if (dialog.isShowing()) renderMoveHistory(list, result); });
+                handler.post(() -> { if (dialog.isShowing()) renderMoveHistory(list, result, finalState); });
             });
         }
     }
 
-    private void renderMoveHistory(LinearLayout list, JSONObject result) {
+    private void renderMoveHistory(LinearLayout list, JSONObject result, JSONObject finalState) {
         list.removeAllViews();
+        if (finalState != null) {
+            label(list, finalState.optString("result"), 17, GOLD);
+            int caller = finalState.optInt("caller", -1);
+            if (caller >= 0) {
+                JSONArray players = finalState.optJSONArray("players");
+                JSONArray members = finalState.optJSONArray("members");
+                JSONObject called = players.optJSONObject(caller);
+                label(list, "叫停时的手牌分：" + called.optInt("score") + " 分", 14, INK);
+                for (int i = 0; i < players.length(); i++) {
+                    if (i == caller) continue;
+                    JSONObject opponent = players.optJSONObject(i);
+                    int delta = opponent.optInt("delta");
+                    if (delta == 0) continue;
+                    String name = members.optJSONObject(i).optString("name");
+                    label(list, name + "（" + opponent.optInt("score") + " 分）· "
+                            + (delta > 0 ? "收到 " : "赔付 ") + Math.abs(delta) + " 点", 13, INK);
+                }
+            }
+        }
         JSONArray events = result == null ? null : result.optJSONArray("history");
         if (events == null || events.length() == 0) {
             label(list, events == null ? "暂时无法读取本局记录" : "本局暂无公开动作", 14, MUTED);
             return;
         }
         JSONArray names = result.optJSONArray("names");
+        if (finalState != null) label(list, "关键公开动作", 15, GOLD);
+        int highlights = 0;
         for (int i = 0; i < events.length(); i++) {
             JSONObject event = events.optJSONObject(i);
             String kind = event.optString("moveKind");
+            if (finalState != null && !kind.equals("pair") && !kind.equals("fourth")
+                    && !kind.equals("bonusDraw") && !kind.equals("rollback")) continue;
             String caption = moveCaption(event, names.optString(event.optInt("moveSeat")));
             if (!caption.isEmpty()) {
+                highlights++;
                 boolean marker = kind.equals("rollback") || kind.equals("bonusDraw");
                 TextView line = label(list, caption, 14, marker ? GOLD : INK);
                 if (kind.equals("bonusDraw")) line.setPadding(dp(14), dp(2), 0, dp(4));
             }
         }
+        if (finalState != null && highlights == 0) label(list, "本局没有顶牌、补摸或悔牌。", 13, MUTED);
     }
 
     private void addMoveLine(LinearLayout log, JSONObject move) {
@@ -1591,6 +1718,7 @@ public final class MainActivity extends Activity {
             LinearLayout links = row(section);
             button(links, "编辑资料", false, this::editProfile);
             button(links, "本局记录", false, this::showMoveHistory);
+            button(links, "复盘", false, () -> showRoundLog(true));
         }
         JSONArray players = state.optJSONArray("players");
         JSONArray members = state.optJSONArray("members");
@@ -1695,6 +1823,17 @@ public final class MainActivity extends Activity {
         lobbyButton(content, "返回首页", LobbyArt.Symbol.BACK, true, this::leave);
         int rounds = state.optInt("round");
         lobbyButton(content, "分享战绩图", LobbyArt.Symbol.CARDS, false, () -> shareStandings(rounds, standings));
+        String dealCode = state.optString("dealCode");
+        if (!dealCode.isEmpty()) {
+            label(content, "开局码  " + dealCode, 14, GOLD).setTextIsSelectable(true);
+            button(content, "复制开局码", false, () -> {
+                android.content.ClipboardManager clipboard = (android.content.ClipboardManager) getSystemService(CLIPBOARD_SERVICE);
+                if (clipboard != null) {
+                    clipboard.setPrimaryClip(android.content.ClipData.newPlainText("贴7 开局码", dealCode));
+                    toast("已复制开局码");
+                }
+            });
+        }
     }
 
     private JSONArray savedResults() {
@@ -2107,6 +2246,7 @@ public final class MainActivity extends Activity {
 
     @Override public void onBackPressed() {
         if (room != null || host != null) leave();
+        else if (endgame != null) showChallenges();
         else if (practice != null) showRules();
         else if (rulesVisible) showMenu();
         else super.onBackPressed();

@@ -47,6 +47,7 @@ final class Room implements AutoCloseable {
     private final boolean online;
     private final boolean fastComputers;
     private String roomId = UUID.randomUUID().toString();
+    private Long dealSeed = UUID.randomUUID().getLeastSignificantBits() & Long.MAX_VALUE;
     private long pausedAt = -1;
     private ServerSocket listener;
     private Game game;
@@ -93,6 +94,11 @@ final class Room implements AutoCloseable {
         if (!online && pausedAt < 0) pausedAt = clockMillis();
     }
 
+    synchronized void setDealSeed(long seed) {
+        if (game != null) throw new IllegalStateException("牌局已经开始");
+        dealSeed = seed;
+    }
+
     synchronized void resumeSolo() {
         if (pausedAt < 0) return;
         long offlineTime = clockMillis() - pausedAt;
@@ -110,6 +116,7 @@ final class Room implements AutoCloseable {
                 .put("timeLeft", Math.max(0, turnDueAt - now)).put("avatar", avatars[0])
                 .put("name", names[0] == null ? "" : names[0]).put("photo", photos[0] == null ? "" : photos[0]);
         if (undoPoints[0] != null) save.put("undo", undoPoints[0].save());
+        if (dealSeed != null) save.put("dealSeed", dealSeed);
         return save;
     }
 
@@ -121,6 +128,7 @@ final class Room implements AutoCloseable {
         Room room = new Room(points.length(), false, save.optBoolean("fast"));
         room.roomId = save.getString("id");
         room.round = save.getInt("round");
+        room.dealSeed = save.has("dealSeed") ? save.getLong("dealSeed") : null;
         for (int i = 0; i < points.length(); i++) room.totals[i] = points.getInt(i);
         room.game = new Game(save.getJSONObject("game"), room.totals);
         room.ready[0] = save.getBoolean("ready");
@@ -144,7 +152,8 @@ final class Room implements AutoCloseable {
     private void start() {
         String[] roundNames = new String[tokens.length];
         for (int i = 0; i < tokens.length; i++) roundNames[i] = displayName(i);
-        game = new Game(totals, roundNames);
+        game = dealSeed == null ? new Game(totals, roundNames)
+                : new Game(totals, roundNames, new java.util.Random(dealSeed + 0x9e3779b97f4a7c15L * round));
         computerRevision = -1;
         timedWindow = -1;
         game.player = round % totals.length;
@@ -435,7 +444,10 @@ final class Room implements AutoCloseable {
                     .put("photo", photos[i]));
         }
         JSONObject state = game == null ? new JSONObject() : game.view(seat);
-        if (standings != null) state.put("standings", standings);
+        if (standings != null) {
+            state.put("standings", standings);
+            if (!online && dealSeed != null) state.put("dealCode", "F1-" + totals.length + "-" + Long.toHexString(dealSeed));
+        }
         if (undoRequester >= 0) {
             state.put("voteSeconds", Math.max(0, (voteDueAt - clockMillis() + 999) / 1000));
             state.put("voted", votes[seat]);
