@@ -603,13 +603,13 @@ public final class MainActivity extends Activity {
         button(content, "离线残局 · 6 题", false, this::showChallenges);
         button(content, "输入开局码", false, this::showDealCodeEntry);
 
-        ruleSection("开局与回合", "2～6 人使用一副含大小王的牌，每人先拿 6 张。第一局由房主先手，后续由上一局手牌分最低者先手。并列最低时，从上一局首家的下家起顺时针选；牌黄时，先手顺延一位。\n\n回合开始可贴一张、摸一张或叫停。贴出的非 7 可立即被顶。无人顶时，轮到下家。摸完后可从手里选一张 7 开列，贴完就交给下家，也可弃一张非 7 的牌。");
-        LinearLayout attachment = ruleSection("贴牌", "7 只能贴，不能弃。贴出手里的 7 会开启该花色的牌列。开列后可接任一端的同花色相邻点数。每回合贴一张。刚贴的非 7 被顶时会从牌列移走。");
+        ruleSection("开局与回合", "2～6 人使用一副含大小王的牌，每人先拿 6 张。第一局由房主先手，后续由上一局手牌分最低者先手。并列最低时，从上一局首家的下家起顺时针选；牌黄时，先手顺延一位。\n\n回合开始可贴一张、摸一张或叫停。刚贴出的牌可立即被顶。无人顶时，轮到下家。摸完后可从手里选一张 7 开列，也可弃一张非 7 的牌。");
+        LinearLayout attachment = ruleSection("贴牌", "7 可以贴牌开列，也可以参与顶牌。开列后可接同花色牌列两端相邻的点数。每回合贴一张。刚贴的 7 被顶掉时，该花色回到未开列状态。");
         LinearLayout example = row(attachment);
         example.setGravity(Gravity.CENTER_VERTICAL);
         for (int id = 19; id <= 22; id++) card(example, id, false, false, id == 22);
         label(attachment, "桌上有 ♥7～♥10 时，下一位可以接 ♥6 或 ♥J。", 13, MUTED);
-        ruleSection("顶刚贴的牌", "非 7 只在刚贴出时能被顶。先贴 6、再贴 5 时，这次只能顶 5。用两张同点数牌顶，桌上那张和两张顶牌一起弃掉，由贴牌的人获得补摸机会。第三位玩家再出第四张时，改由打两张的人补摸。");
+        ruleSection("顶刚贴的牌", "每张牌只在刚贴出时能被顶，7 也可以。先贴 6、再贴 5 时，这次只能顶 5。用两张同点数牌顶，桌上那张和两张顶牌一起弃掉，由贴牌的人获得补摸机会。第三位玩家再出第四张时，改由打两张的人补摸。");
         ruleSection("顶牌与补摸", "A 弃一张 9 后，B 可用两张同点数牌顶 A。没有第四张时，A 获得补摸机会；有人出第四张则改由 B 获得机会。顶牌用掉的牌都离手。获得机会的人可直接贴一张结束回合、叫停或补摸一张。补摸后也可选择贴手里的一张 7，或者弃一张非 7 的牌。新弃出的牌还能再被顶。");
         ruleSection("手牌怎么算分", "A 算 1 分，2～10 按牌面计分，7 例外，算 25 分。J、Q、K 分别算 11、12、13 分。大小王各 30 分。同点数四张合计 0 分，大小王同时在手也合计 0 分。");
         ruleSection("叫停与结算", "累计点数从 0 开始。叫停者是唯一最低分才赢。如果有人手牌分低于或等于叫停者，叫停者向这些对手每人赔 12 点。\n\n叫停成功时，双人局的对手赔 1 点。三至六人局中，并列最高的对手各赔与对手人数相同的点数，并列最低的各赔 1 点。中间档赔 1 点加上手牌分比该对手低的对手人数。所有对手同分时，统一按最高档赔。");
@@ -1952,7 +1952,7 @@ public final class MainActivity extends Activity {
         String prefix = cardName(selected) + " · ";
         JSONArray legal = state.optJSONArray("placeable");
         if (containsCard(legal, selected)) {
-            return prefix + (Game.rank(selected) == 7 ? "可贴，贴完轮到下家" : "可贴，无人顶时轮到下家");
+            return prefix + "可贴，无人顶时轮到下家";
         }
         if (phase.equals("PLAY")) {
             if (Game.canDiscard(selected)) return prefix + "可弃，弃完轮到下家或进入顶牌";

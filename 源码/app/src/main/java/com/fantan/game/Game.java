@@ -246,13 +246,12 @@ final class Game {
                 hand.remove(Integer.valueOf(card));
                 if (r == 7) {
                     low[suit] = high[suit] = 7;
-                    readyAfter(seat);
                 } else {
                     low[suit] = Math.min(low[suit], r);
                     high[suit] = Math.max(high[suit], r);
-                    placedClaim = card;
-                    startClaim(seat);
                 }
+                placedClaim = card;
+                startClaim(seat);
                 break;
             case "discard":
                 if (phase != Phase.PLAY || !canDiscard(card)
@@ -274,7 +273,9 @@ final class Game {
                 if (placedClaim >= 0) {
                     // The claim window targets the latest placement, which is still an end card.
                     int claimedSuit = placedClaim / 13;
-                    if (rank(placedClaim) < 7) low[claimedSuit]++;
+                    int claimedRank = rank(placedClaim);
+                    if (claimedRank == 7) low[claimedSuit] = high[claimedSuit] = 0;
+                    else if (claimedRank < 7) low[claimedSuit]++;
                     else high[claimedSuit]--;
                     discarded = placedClaim;
                 }
