@@ -19,6 +19,7 @@ final class Game {
     final int[] low = new int[4], high = new int[4];
     Phase phase = Phase.OVER;
     int player, discarded = -1, original, pair, passes;
+    private int placedClaim = -1;
     int moveSeat = -1, moveCard = -1;
     String moveKind = "";
     int caller = -1;
@@ -53,6 +54,7 @@ final class Game {
         phase = source.phase;
         player = source.player;
         discarded = source.discarded;
+        placedClaim = source.placedClaim;
         original = source.original;
         pair = source.pair;
         passes = source.passes;
@@ -86,6 +88,7 @@ final class Game {
         phase = Phase.valueOf(saved.getString("phase"));
         player = saved.getInt("player");
         discarded = saved.getInt("discarded");
+        placedClaim = saved.optInt("placedClaim", -1);
         original = saved.getInt("original");
         pair = saved.getInt("pair");
         passes = saved.getInt("passes");
@@ -109,6 +112,7 @@ final class Game {
                 .put("hands", cards).put("deck", new JSONArray(deck)).put("low", new JSONArray(low))
                 .put("high", new JSONArray(high)).put("history", new JSONArray(history))
                 .put("phase", phase.name()).put("player", player).put("discarded", discarded)
+                .put("placedClaim", placedClaim)
                 .put("original", original).put("pair", pair).put("passes", passes)
                 .put("moveSeat", moveSeat).put("moveCard", moveCard).put("moveKind", moveKind)
                 .put("caller", caller).put("result", result).put("revision", revision).put("turnWindow", turnWindow);
@@ -187,23 +191,40 @@ final class Game {
                 || (phase == Phase.PLAY && rank(card) == 7));
     }
 
+    private int claimTarget() {
+        return placedClaim >= 0 ? placedClaim : discarded;
+    }
+
     int matches(int seat) {
+        int targetRank = rank(claimTarget());
         int count = 0;
-        for (int card : hands.get(seat)) if (rank(card) == rank(discarded)) count++;
+        for (int card : hands.get(seat)) if (rank(card) == targetRank) count++;
         return count;
     }
 
     private void readyAfter(int seat) {
         player = next(seat);
         phase = Phase.READY;
+        placedClaim = -1;
+    }
+
+    private void startClaim(int seat) {
+        original = seat;
+        player = next(seat);
+        phase = Phase.PAIR;
+        passes = 0;
+    }
+
+    private void awardBonus(int seat) {
+        player = seat;
+        phase = Phase.BONUS;
+        placedClaim = -1;
     }
 
     private void fourthAfter(int seat) {
         player = next(seat);
-        if (player == pair) {
-            player = original;
-            phase = Phase.BONUS;
-        }
+        if (placedClaim >= 0 && player == original) player = next(player);
+        if (player == pair) awardBonus(original);
     }
 
     boolean action(int seat, String action, int card) {
@@ -225,20 +246,19 @@ final class Game {
                 hand.remove(Integer.valueOf(card));
                 if (r == 7) {
                     low[suit] = high[suit] = 7;
+                    readyAfter(seat);
                 } else {
                     low[suit] = Math.min(low[suit], r);
                     high[suit] = Math.max(high[suit], r);
+                    placedClaim = card;
+                    startClaim(seat);
                 }
-                readyAfter(seat);
                 break;
             case "discard":
                 if (phase != Phase.PLAY || !canDiscard(card)
                         || !hand.remove(Integer.valueOf(card))) return false;
                 discarded = card;
-                original = player;
-                player = next(player);
-                phase = Phase.PAIR;
-                passes = 0;
+                startClaim(seat);
                 break;
             case "pass":
                 if (phase == Phase.PAIR) {
@@ -251,6 +271,13 @@ final class Game {
             case "pair":
                 if (phase != Phase.PAIR || matches(player) < 2) return false;
                 removeMatches(hand, 2);
+                if (placedClaim >= 0) {
+                    // The claim window targets the latest placement, which is still an end card.
+                    int claimedSuit = placedClaim / 13;
+                    if (rank(placedClaim) < 7) low[claimedSuit]++;
+                    else high[claimedSuit]--;
+                    discarded = placedClaim;
+                }
                 pair = player;
                 phase = Phase.FOURTH;
                 fourthAfter(pair);
@@ -258,8 +285,7 @@ final class Game {
             case "fourth":
                 if (phase != Phase.FOURTH || matches(player) == 0) return false;
                 removeMatches(hand, 1);
-                player = pair;
-                phase = Phase.BONUS;
+                awardBonus(pair);
                 break;
             default: return false;
         }
@@ -290,8 +316,9 @@ final class Game {
     }
 
     private void removeMatches(List<Integer> hand, int count) {
+        int targetRank = rank(claimTarget());
         for (int i = hand.size() - 1; i >= 0 && count > 0; i--) {
-            if (rank(hand.get(i)) == rank(discarded)) {
+            if (rank(hand.get(i)) == targetRank) {
                 hand.remove(i);
                 count--;
             }
@@ -487,7 +514,8 @@ final class Game {
         }
         return state.put("players", players).put("hand", hand).put("board", board)
                 .put("remaining", deck.size()).put("turn", player).put("phase", phase.name())
-                .put("discard", discarded).put("result", result).put("revision", revision)
+                .put("discard", discarded).put("boardClaim", phase == Phase.PAIR ? placedClaim : -1)
+                .put("result", result).put("revision", revision)
                 .put("placeable", placeable)
                 .put("caller", caller).put("history", new JSONArray(history.subList(Math.max(0, history.size() - 3), history.size())))
                 .put("moveSeat", moveSeat).put("moveKind", moveKind).put("moveCard", moveCard);
