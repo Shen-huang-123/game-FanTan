@@ -233,20 +233,29 @@ final class LobbyArt {
     }
 
     static Drawable heading(float density) {
+        return heading(density, 0);
+    }
+
+    static Drawable heading(float density, float textWidth) {
         return drawn(density, (canvas, paint, width, height) -> {
             float center = width / 2, y = height / 2;
-            if (center < 78) return;
-            stroke(paint, new LinearGradient(8, 0, width - 8, 0,
-                    new int[]{0x00d9b77c, 0xaae2c89b, 0x00d9b77c}, null, Shader.TileMode.CLAMP), .8f);
-            canvas.drawLine(8, y, center - 64, y, paint);
-            canvas.drawLine(center + 64, y, width - 8, y, paint);
-            Path plaque = ornamentalBezel(new RectF(center - 64, 3, center + 64, height - 3), 10);
+            if (textWidth == 0 && center < 78) return;
+            float halfWidth = Math.min(center - 4, Math.max(64, textWidth / 2 + 28));
+            if (halfWidth < 22) return;
+            float left = center - halfWidth, right = center + halfWidth;
+            if (left > 8) {
+                stroke(paint, new LinearGradient(8, 0, width - 8, 0,
+                        new int[]{0x00d9b77c, 0xaae2c89b, 0x00d9b77c}, null, Shader.TileMode.CLAMP), .8f);
+                canvas.drawLine(8, y, left, y, paint);
+                canvas.drawLine(right, y, width - 8, y, paint);
+            }
+            Path plaque = ornamentalBezel(new RectF(left, 3, right, height - 3), 10);
             fill(paint, vertical(height, 0xff8d4930, 0xff502317, 0xff371810));
             canvas.drawPath(plaque, paint);
             stroke(paint, vertical(height, 0xffffd9a0, 0xffb78347, 0xfffae1aa), 1.2f);
             canvas.drawPath(plaque, paint);
-            diamond(canvas, paint, center - 49, y, 3.2f, GOLD);
-            diamond(canvas, paint, center + 49, y, 3.2f, GOLD);
+            diamond(canvas, paint, left + 15, y, 3.2f, GOLD);
+            diamond(canvas, paint, right - 15, y, 3.2f, GOLD);
         });
     }
 

@@ -27,6 +27,7 @@ import android.graphics.drawable.RippleDrawable;
 import android.graphics.drawable.StateListDrawable;
 import android.text.InputType;
 import android.text.InputFilter;
+import android.text.Layout;
 import android.text.TextUtils;
 import android.util.LruCache;
 import android.view.Gravity;
@@ -406,11 +407,7 @@ public final class MainActivity extends Activity {
 
         TextView heading = label(surface, title, 22, INK);
         heading.setTypeface(Typeface.create("serif", Typeface.BOLD));
-        heading.setGravity(Gravity.CENTER);
-        heading.setPadding(dp(18), dp(7), dp(18), dp(7));
-        heading.setMinHeight(dp(48));
-        heading.setBackground(LobbyArt.heading(density));
-        if (Build.VERSION.SDK_INT >= 28) heading.setAccessibilityHeading(true);
+        styleDialogHeading(heading, 48);
 
         ScrollView scroll = new ScrollView(this);
         LinearLayout.LayoutParams contentParams = new LinearLayout.LayoutParams(-1, 0, 1);
@@ -449,6 +446,17 @@ public final class MainActivity extends Activity {
         window.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE
                 | WindowManager.LayoutParams.SOFT_INPUT_STATE_ALWAYS_HIDDEN);
         return dialog;
+    }
+
+    private void styleDialogHeading(TextView title, int minHeight) {
+        float density = getResources().getDisplayMetrics().density;
+        title.setGravity(Gravity.CENTER);
+        title.setPadding(dp(32), dp(7), dp(32), dp(7));
+        title.setBreakStrategy(Layout.BREAK_STRATEGY_BALANCED);
+        title.setMinimumHeight(dp(minHeight));
+        float textWidth = Layout.getDesiredWidth(title.getText(), title.getPaint()) / density;
+        title.setBackground(LobbyArt.heading(density, textWidth));
+        if (Build.VERSION.SDK_INT >= 28) title.setAccessibilityHeading(true);
     }
 
     private void showGameDialog(Dialog dialog) {
@@ -897,9 +905,7 @@ public final class MainActivity extends Activity {
 
         TextView title = label(form, "编辑资料", 21, GOLD);
         title.setTypeface(Typeface.DEFAULT, Typeface.BOLD);
-        title.setGravity(Gravity.CENTER);
-        title.setBackground(LobbyArt.heading(getResources().getDisplayMetrics().density));
-        title.setLayoutParams(new LinearLayout.LayoutParams(-1, dp(38)));
+        styleDialogHeading(title, 38);
 
         label(form, "昵称", 13, MUTED);
         EditText input = new EditText(this);
