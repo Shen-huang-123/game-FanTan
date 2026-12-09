@@ -90,6 +90,7 @@ public final class MainActivity extends Activity {
     private JSONObject pendingCommand;
     private boolean submittingMove;
     private TextView phaseStatus;
+    private JSONObject stopConfirmation;
     private int count = 4, selected = -1, session, latestPlaced = -1;
     private int latestDrawn = -1;
     private long drawnUntil;
@@ -344,6 +345,7 @@ public final class MainActivity extends Activity {
         savedSoloKey = "";
         host = token = null;
         state = null;
+        stopConfirmation = null;
         pendingCommand = null;
         submittingMove = false;
         selected = -1;
@@ -1327,6 +1329,7 @@ public final class MainActivity extends Activity {
                 || !state.optString("hand").equals(update.optString("hand")))) selected = -1;
         playEventFeedback(update);
         state = update;
+        if (!confirmingStop()) stopConfirmation = null;
         if (state.has("standings")) archiveResult();
         if (room != null && !state.optBoolean("online") && !state.optBoolean("lobby")) {
             String saveKey = state.optInt("round") + "/" + state.optLong("revision") + "/"
@@ -1399,8 +1402,18 @@ public final class MainActivity extends Activity {
 
     private void move(String name) {
         if (disconnected) return;
+        stopConfirmation = null;
         if (room != null) local(name);
         else remote(false, name);
+    }
+
+    private boolean confirmingStop() {
+        return stopConfirmation != null && state != null
+                && stopConfirmation.optInt("round") == state.optInt("round")
+                && stopConfirmation.optLong("revision") == state.optLong("revision")
+                && state.optInt("seat") == state.optInt("turn")
+                && state.optInt("undoRequester", -1) < 0
+                && !disconnected && !isDelegated(state);
     }
 
     private boolean isDelegated(JSONObject snapshot) {
@@ -1675,8 +1688,8 @@ public final class MainActivity extends Activity {
         status.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
         status.setPadding(dp(3), dp(3), dp(3), dp(2));
         status.setGravity(Gravity.CENTER);
-        status.setSingleLine(true);
-        status.setEllipsize(TextUtils.TruncateAt.MIDDLE);
+        status.setMaxLines(2);
+        status.setEllipsize(TextUtils.TruncateAt.END);
         if (submittingMove || pendingCommand != null) {
             status.setText("提交中…");
             if (voting) voteCountdown = status;
@@ -1685,6 +1698,9 @@ public final class MainActivity extends Activity {
         } else if (voting) {
             voteCountdown = status;
             updateVoteCountdown();
+        } else if (confirmingStop()) {
+            int score = state.optJSONArray("players").optJSONObject(seat).optInt("score");
+            status.setText("你当前 " + score + " 分，叫停后立即结算。同分也会赔点。");
         } else if (delegated) {
             status.setText("托管中 · 点上方按钮接回");
         } else {
@@ -1694,7 +1710,9 @@ public final class MainActivity extends Activity {
             switch (phase) {
                 case "PAIR": action = yours ? "可用两张顶牌或跳过" : "决定是否两张顶牌"; break;
                 case "FOURTH": action = yours ? "可出第四张或跳过" : "决定是否出第四张"; break;
-                case "BONUS": action = "可直接贴牌、补摸或叫停"; break;
+                case "BONUS":
+                    action = yours ? "获得补摸机会 · 贴牌、补摸或叫停" : "获得补摸机会";
+                    break;
                 case "PLAY":
                     JSONArray history = state.optJSONArray("history");
                     JSONObject latest = history.optJSONObject(history.length() - 1);
@@ -1703,10 +1721,20 @@ public final class MainActivity extends Activity {
                     break;
                 default:
                     action = yours && state.optJSONArray("placeable").length() > 0
-                            ? "可直接贴牌、摸牌或叫停" : "可摸牌或叫停";
+                            ? "贴牌直接换人，也可摸牌或叫停" : "可摸牌或叫停";
                     break;
             }
+            if (yours && selected >= 0) action += " · 已选 " + cardName(selected);
             status.setText(actor + " · " + action);
+            if (yours && phase.equals("BONUS") && !playPreferences().getBoolean("bonusHintSeen", false)) {
+                String hint = "贴牌直接换人，补摸后只能弃牌";
+                status.setText(status.getText() + "\n" + hint);
+                status.setContentDescription(status.getText() + "。点此收起提示");
+                status.setOnClickListener(view -> {
+                    playPreferences().edit().putBoolean("bonusHintSeen", true).apply();
+                    refresh();
+                });
+            }
         }
     }
 
@@ -2384,7 +2412,7 @@ public final class MainActivity extends Activity {
                         slot.setTextColor(INK);
                         slot.setTypeface(Typeface.DEFAULT, Typeface.BOLD);
                         slot.setBackground(LobbyArt.matchSlot(density, true));
-                        if (selected == id) {
+                        if (selected == id && !confirmingStop()) {
                             slot.setContentDescription("贴到 " + cardName(id) + " 落点");
                             slot.setOnClickListener(view -> move("place"));
                             line.post(() -> {
@@ -2407,7 +2435,15 @@ public final class MainActivity extends Activity {
         JSONArray placeable = state.optJSONArray("placeable");
         boolean selectedPlacement = containsCard(placeable, selected);
         LinearLayout line = row(controls);
-        if (available && (phase.equals("PAIR") || phase.equals("FOURTH"))) {
+        if (confirmingStop()) {
+            matchAction(line, "返回", false, () -> {
+                stopConfirmation = null;
+                refresh();
+            });
+            matchAction(line, "确认叫停", true, () -> {
+                if (confirmingStop()) move("stop");
+            });
+        } else if (available && (phase.equals("PAIR") || phase.equals("FOURTH"))) {
             boolean pair = phase.equals("PAIR");
             matchAction(line, pair ? "两张顶牌" : "第四张顶牌", true, () -> move(pair ? "pair" : "fourth"));
             matchAction(line, "跳过", false, () -> move("pass"));
@@ -2415,13 +2451,19 @@ public final class MainActivity extends Activity {
             fixedAction(line, phase.equals("BONUS") ? "补摸" : "摸牌", "draw",
                     available && (phase.equals("READY") || phase.equals("BONUS")), !selectedPlacement);
             fixedAction(line, "贴牌", "place", available && selectedPlacement, true);
-            fixedAction(line, "弃牌", "discard", available && phase.equals("PLAY") && Game.canDiscard(selected), false);
+            fixedAction(line, "弃牌", "discard", available && phase.equals("PLAY") && Game.canDiscard(selected), true);
             fixedAction(line, "叫停", "stop", available && (phase.equals("READY") || phase.equals("BONUS")), false);
         }
     }
 
     private void fixedAction(LinearLayout line, String title, String action, boolean enabled, boolean primary) {
-        Button control = matchAction(line, title, enabled && primary, () -> move(action));
+        Button control = matchAction(line, title, enabled && primary, () -> {
+            if (action.equals("stop")) {
+                if (submittingMove || pendingCommand != null) return;
+                stopConfirmation = state;
+                refresh();
+            } else move(action);
+        });
         control.setCompoundDrawables(null, null, null, null);
         control.setPadding(0, 0, 0, 0);
         control.setEnabled(enabled);
@@ -2467,11 +2509,11 @@ public final class MainActivity extends Activity {
         params.setMargins(0, dp(picked ? 0 : 5), dp(inHand ? 4 : 2), dp(picked ? 5 : 0));
         tile.setLayoutParams(params);
         tile.setGravity(Gravity.CENTER);
-        tile.setBackground(panel(picked ? 0xffffe0a0 : 0xfffff4dd, 0xffebd6b5,
-                picked || highlight ? 0xffe49a27 : 0xffbba073, inHand ? 7 : 4));
+        tile.setBackground(panel(picked ? 0xffffd48b : 0xfffff4dd, picked ? 0xfff2bd67 : 0xffebd6b5,
+                picked ? 0xff873d23 : highlight ? 0xffe49a27 : 0xffbba073, inHand ? 7 : 4));
         if (inHand) tile.setElevation(dp(picked ? 4 : 2));
         if (selectable) tile.setOnClickListener(view -> {
-            if (submittingMove || pendingCommand != null) return;
+            if (submittingMove || pendingCommand != null || confirmingStop()) return;
             selected = selected == card ? -1 : card;
             rendered = state.toString() + selected + disconnected;
             refresh();
@@ -2482,7 +2524,10 @@ public final class MainActivity extends Activity {
     private void toast(String message) { Toast.makeText(this, message, Toast.LENGTH_SHORT).show(); }
 
     @Override public void onBackPressed() {
-        if (room != null || host != null) requestLeave();
+        if (confirmingStop()) {
+            stopConfirmation = null;
+            refresh();
+        } else if (room != null || host != null) requestLeave();
         else if (endgame != null) showChallenges();
         else if (practice != null) showRules();
         else if (rulesVisible) showMenu();

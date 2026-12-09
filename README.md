@@ -3,11 +3,11 @@
 ## AI 协作
 
 <!-- project-stats:start -->
-**AI 协作累计用量（本机可核对）** · **202,740,344 Token**
+**AI 协作累计用量（本机可核对）** · **210,942,528 Token**
 
-**实际操作天数** · **3 天**（2026-12-04、2026-12-05、2026-12-08）
+**实际操作天数** · **4 天**（2026-12-04、2026-12-05、2026-12-08、2026-12-09）
 
-用量记录更新至 2026-12-08 23:12:48（北京时间）
+用量记录更新至 2026-12-09 10:39:58（北京时间）
 <!-- project-stats:end -->
 
 用量来自本机 Codex 记录，包含缓存输入。实际操作天数按北京时间对项目会话轮次与 Git 提交日期去重。提交钩子会刷新统计，推送后 GitHub README 随之更新。
@@ -28,9 +28,9 @@ pwsh -NoProfile -File .githooks/update-readme-stats.ps1
 
 《贴7》是一款 **2～6 人**玩的安卓扑克牌游戏。你可以把手牌贴到桌上的同花色牌列，也可以在摸牌前叫停。敢叫停，就得有把握自己的手牌分比所有人都低。
 
-**当前版本 v0.3.43 · Android 6.0 及以上**
+**当前版本 v0.3.44 · Android 6.0 及以上**
 
-[下载调试版 APK](https://github.com/Shen-huang-123/game-FanTan/releases/download/v0.3.43/FanTan-v0.3.43-debug.apk) · [查看所有版本](https://github.com/Shen-huang-123/game-FanTan/releases)
+[下载调试版 APK](https://github.com/Shen-huang-123/game-FanTan/releases/download/v0.3.44/FanTan-v0.3.44-debug.apk) · [查看所有版本](https://github.com/Shen-huang-123/game-FanTan/releases)
 
 ## 游戏功能
 
@@ -68,6 +68,8 @@ pwsh -NoProfile -File .githooks/update-readme-stats.ps1
 - **牌桌易读性**。设置可开启大牌面，手牌可横滑。新摸的牌短暂显示「新」，可贴牌有菱形标记，选中的牌抬起。在手牌栏可直接查看分数明细。单机退出提示保存，局域网明确区分房主关房和访客离开。
 
 - **联机准备**。准备页显示真人和电脑补位人数、尚未准备的玩家。房主可复制包含 IP 和加入步骤的邀请。访客收到明确的关房通知后返回大厅。
+
+- **回合提示**。摸牌前提示贴牌直接换人，摸牌后提示只能弃牌，首次补摸机会附可收起的操作说明。手牌上方显示所选牌；叫停前先显示手牌分并确认。
 
 ## 游戏规则
 
