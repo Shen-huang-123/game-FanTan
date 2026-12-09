@@ -54,6 +54,10 @@ import android.webkit.ValueCallback;
 import java.io.IOException;
 import java.util.UUID;
 import java.util.concurrent.ThreadLocalRandom;
+import com.google.zxing.BarcodeFormat;
+import com.google.zxing.integration.android.IntentIntegrator;
+import com.google.zxing.integration.android.IntentResult;
+import com.journeyapps.barcodescanner.BarcodeEncoder;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import org.json.JSONArray;
@@ -62,6 +66,8 @@ import org.json.JSONObject;
 
 public final class MainActivity extends Activity {
     private static final int PICK_AVATAR = 701;
+    private static final String ROOM_QR_PREFIX = "fantan-room:";
+    private static final long CLAIM_SUMMARY_MS = 3500;
     private static final int INK = LobbyArt.INK, MUTED = 0xffc9bd9f, TABLE = LobbyArt.GREEN;
     private static final int GOLD = LobbyArt.GOLD, GOLD_DIM = 0xff776541;
     private static final int RED = 0xff952b30, GREEN = 0xff214739;
@@ -83,6 +89,8 @@ public final class MainActivity extends Activity {
     private NearbyRooms advertisedRoom, roomBrowser;
     private JSONObject state;
     private String host, token, rendered = "";
+    private String claimSummary = "";
+    private long claimSummaryUntil, claimSummaryRevision = -1;
     private String nickname, defaultNickname, photo;
     private int avatar;
     private ValueCallback<String> photoCallback;
@@ -1018,6 +1026,21 @@ public final class MainActivity extends Activity {
 
     @Override protected void onActivityResult(int requestCode, int resultCode, Intent data) {
         super.onActivityResult(requestCode, resultCode, data);
+        IntentResult scan = IntentIntegrator.parseActivityResult(requestCode, resultCode, data);
+        if (scan != null) {
+            if (room != null || host != null || busy) return;
+            String value = scan.getContents();
+            if (value != null && value.startsWith(ROOM_QR_PREFIX)) {
+                String address = value.substring(ROOM_QR_PREFIX.length());
+                if (validAddress(address)) {
+                    showManualJoin(address);
+                    return;
+                }
+            }
+            if (value != null) toast("请扫描《贴7》的房间二维码");
+            showJoin();
+            return;
+        }
         if (requestCode != PICK_AVATAR || photoCallback == null) return;
         Uri uri = resultCode == RESULT_OK && data != null ? data.getData() : null;
         if (uri == null) {
@@ -1055,13 +1078,15 @@ public final class MainActivity extends Activity {
         LinearLayout body = new LinearLayout(this);
         body.setOrientation(LinearLayout.VERTICAL);
         TextView status = label(body, "正在查找同一 Wi-Fi 下的房间…", 14, MUTED);
+        LinearLayout shortcuts = row(body);
         LinearLayout list = new LinearLayout(this);
         list.setOrientation(LinearLayout.VERTICAL);
         body.addView(list, new LinearLayout.LayoutParams(-1, -2));
         Dialog dialog = gameDialog("附近房间", null, body, "取消", null, "手填 IP", popup -> {
             popup.dismiss();
-            showManualJoin();
+            showManualJoin(playPreferences().getString("lastRoomAddress", ""));
         });
+        matchAction(shortcuts, "扫码加入", false, () -> scanRoomInvite(dialog));
         NearbyRooms browser = new NearbyRooms(this);
         roomBrowser = browser;
         dialog.setOnDismissListener(d -> {
@@ -1094,26 +1119,54 @@ public final class MainActivity extends Activity {
         }, () -> status.setText("附近房间暂不可用，可手填房主 IP"));
     }
 
-    private void showManualJoin() {
+    private void scanRoomInvite(Dialog dialog) {
+        dialog.dismiss();
+        new IntentIntegrator(this).setDesiredBarcodeFormats(IntentIntegrator.QR_CODE)
+                .setPrompt("对准房主的《贴7》房间二维码")
+                .setBeepEnabled(false).setOrientationLocked(false).initiateScan();
+    }
+
+    private void showManualJoin(String address) {
         if (busy) return;
         EditText input = dialogInput("房主的 IPv4 地址");
         input.setInputType(InputType.TYPE_CLASS_PHONE);
+        input.setText(address);
+        input.setSelection(input.length());
         showGameDialog(gameDialog("加入局域网房间", null, input, "取消", null, "加入房间", dialog -> {
-            String address = input.getText().toString().trim();
-            if (!validAddress(address)) {
+            String entered = input.getText().toString().trim();
+            if (!validAddress(entered)) {
                 input.setError("请输入房主的 IPv4 地址");
                 return;
             }
-            joinAddress(address, dialog);
+            joinAddress(entered, dialog);
         }));
     }
 
     private void joinAddress(String address, Dialog dialog) {
         if (busy) return;
-        host = address;
-        token = UUID.randomUUID().toString();
         dialog.dismiss();
+        beginJoin(address, UUID.randomUUID().toString());
+    }
+
+    private void beginJoin(String address, String ticket) {
+        if (busy || room != null || host != null) return;
+        playPreferences().edit().putString("lastRoomAddress", address).apply();
+        host = address;
+        token = ticket;
+        toast("正在连接房主…");
         remote(true, "");
+    }
+
+    private void showJoinFailure(String address, String ticket, JSONObject reply) {
+        String message = reply == null
+                ? "无法连接 " + address + "。请确认房间仍开着，且两部手机连接同一 Wi-Fi 或热点。"
+                : reply.optString("error", "请与房主使用同一版本");
+        boolean rejected = reply != null;
+        showGameDialog(gameDialog(rejected ? "无法加入房间" : "连接失败", message, null,
+                "修改 IP", () -> showManualJoin(address), "重试", dialog -> {
+                    dialog.dismiss();
+                    beginJoin(address, ticket);
+                }));
     }
 
     private boolean validAddress(String address) {
@@ -1330,8 +1383,10 @@ public final class MainActivity extends Activity {
                     toast(message);
                     return;
                 } else if (join) {
+                    String ticket = command.optString("token");
                     host = token = null;
-                    toast(reply == null ? "连接失败，请检查 IP 和 Wi-Fi" : reply.optString("error", "请与房主使用同一版本"));
+                    if (foreground) showJoinFailure(address, ticket, reply);
+                    else toast(reply == null ? "连接失败，请检查 IP 和 Wi-Fi" : reply.optString("error", "无法加入房间"));
                 } else if (!move.isEmpty()) {
                     submissionStatus(reply == null ? "连接中断，正在重连" : reply.optString("error"));
                 }
@@ -1379,8 +1434,14 @@ public final class MainActivity extends Activity {
             latestDrawn = -1;
             revealDrawn = false;
             claimEffect = null;
+        claimSummary = "";
+        claimSummaryUntil = 0;
+        claimSummaryRevision = -1;
             latestPlaced = -1;
             animatePlacement = false;
+            claimSummary = "";
+            claimSummaryUntil = 0;
+            claimSummaryRevision = -1;
             handScroll = null;
         } else if (newUndoResult && undoResult.equals("全票通过，已回档")) {
             latestDrawn = -1;
@@ -1388,10 +1449,14 @@ public final class MainActivity extends Activity {
             claimEffect = null;
             latestPlaced = -1;
             animatePlacement = false;
+            claimSummary = "";
+            claimSummaryUntil = 0;
+            claimSummaryRevision = -1;
             selected = -1;
         } else if (update.has("board") && state.has("board")) {
             findDrawnCard(update);
             JSONArray history = update.optJSONArray("history");
+            rememberClaimSummary(update, history);
             if (history != null) for (int i = history.length() - 1; i >= 0; i--) {
                 JSONObject event = history.optJSONObject(i);
                 if (event.optLong("moveRevision", -1) <= state.optLong("revision", -1)) break;
@@ -1435,6 +1500,38 @@ public final class MainActivity extends Activity {
         }
         updateTurnCountdown();
         updateVoteCountdown();
+    }
+
+    private void rememberClaimSummary(JSONObject update, JSONArray history) {
+        if (history == null) return;
+        long revision = state.optLong("revision", -1);
+        for (int i = history.length() - 1; i > 0; i--) {
+            JSONObject bonus = history.optJSONObject(i);
+            if (bonus.optLong("moveRevision", -1) <= revision) return;
+            if (!bonus.optString("moveKind").equals("bonusTurn")) continue;
+            JSONObject claim = history.optJSONObject(i - 1);
+            String kind = claim.optString("moveKind");
+            if (!kind.equals("pair") && !kind.equals("fourth")) return;
+            String winner = tableName(update, bonus.optInt("moveSeat"));
+            String actor = tableName(update, claim.optInt("moveSeat"));
+            String verb = kind.equals("pair") ? "两张顶了" : "出了第四张";
+            claimSummary = actor + verb + " " + cardName(claim.optInt("moveCard"))
+                    + " · " + winner + "获得补摸机会";
+            long until = SystemClock.uptimeMillis() + CLAIM_SUMMARY_MS;
+            claimSummaryUntil = until;
+            claimSummaryRevision = bonus.optLong("moveRevision");
+            handler.postAtTime(() -> {
+                if (claimSummaryUntil != until) return;
+                if (state != null && !state.optBoolean("lobby") && !state.has("standings")
+                        && !state.optString("phase").equals("OVER") && !state.optString("phase").equals("BONUS")) refresh();
+            }, until);
+            return;
+        }
+    }
+
+    private String tableName(JSONObject snapshot, int seat) {
+        return seat == snapshot.optInt("seat") ? "你"
+                : snapshot.optJSONArray("members").optJSONObject(seat).optString("name");
     }
 
     private void findDrawnCard(JSONObject update) {
@@ -1666,7 +1763,7 @@ public final class MainActivity extends Activity {
         long drawTimeLeft = drawnUntil - SystemClock.uptimeMillis();
         for (int card : sorted) {
             boolean placeable = containsCard(legal, card);
-            boolean selectable = yourTurn && (phase.equals("PLAY") ? Game.canDiscard(card) : placeable);
+            boolean selectable = yourTurn && (phase.equals("PLAY") || phase.equals("READY") || phase.equals("BONUS"));
             TextView tile = card(handRow, card, true, selectable, selectable && placeable);
             int width = getResources().getConfiguration().screenWidthDp;
             tile.getLayoutParams().width = dp(large ? 55 : Math.max(37, Math.min(56, (width - 24) / 7 - 4)));
@@ -1813,9 +1910,9 @@ public final class MainActivity extends Activity {
                             ? "贴牌直接换人，也可摸牌或叫停" : "可摸牌或叫停";
                     break;
             }
-            if (yours && selected >= 0) action += " · 已选 " + cardName(selected);
-            status.setText(actor + " · " + action);
-            if (yours && phase.equals("BONUS") && !playPreferences().getBoolean("bonusHintSeen", false)) {
+            String selection = yours && selected >= 0 ? selectedCardHint(phase) : "";
+            status.setText(selection.isEmpty() ? actor + " · " + action : selection);
+            if (selection.isEmpty() && yours && phase.equals("BONUS") && !playPreferences().getBoolean("bonusHintSeen", false)) {
                 String hint = "贴牌直接换人，补摸后只能弃牌";
                 status.setText(status.getText() + "\n" + hint);
                 status.setContentDescription(status.getText() + "。点此收起提示");
@@ -1825,6 +1922,21 @@ public final class MainActivity extends Activity {
                 });
             }
         }
+    }
+
+    private String selectedCardHint(String phase) {
+        String prefix = cardName(selected) + " · ";
+        if (phase.equals("PLAY")) {
+            return prefix + (Game.canDiscard(selected) ? "已摸牌，本回合只能弃牌" : "7 只能贴，请换张牌弃");
+        }
+        if (!phase.equals("READY") && !phase.equals("BONUS")) return "";
+        if (containsCard(state.optJSONArray("placeable"), selected)) return prefix + "可贴，贴完轮到下家";
+
+        String next = phase.equals("BONUS") ? "，可补摸或叫停" : "，可摸牌或叫停";
+        if (selected >= 52) return prefix + "大小王不能贴" + next;
+        JSONArray suit = state.optJSONArray("board").optJSONArray(selected / 13);
+        if (suit.length() == 0) return prefix + "要等同花色 7 开列" + next;
+        return prefix + "要接同花色牌列的两端" + next;
     }
 
     private void styleMatchToolbar(Button control, float density, boolean active) {
@@ -1862,7 +1974,16 @@ public final class MainActivity extends Activity {
         log.setOrientation(LinearLayout.VERTICAL);
         section.addView(log, new LinearLayout.LayoutParams(0, -2, 1));
         JSONArray history = state.optJSONArray("history");
-        if (history == null) addMoveLine(log, state);
+        JSONObject latestMove = history == null ? null : history.optJSONObject(history.length() - 1);
+        boolean choosingBonus = state.optString("phase").equals("BONUS") && latestMove != null
+                && latestMove.optLong("moveRevision") == claimSummaryRevision;
+        if (!claimSummary.isEmpty() && (choosingBonus || SystemClock.uptimeMillis() < claimSummaryUntil)) {
+            TextView outcome = label(log, claimSummary, 12, GOLD);
+            outcome.setPadding(0, 0, 0, 0);
+            outcome.setMaxLines(2);
+            outcome.setEllipsize(TextUtils.TruncateAt.START);
+            outcome.setTypeface(Typeface.DEFAULT, Typeface.BOLD);
+        } else if (history == null) addMoveLine(log, state);
         else if (history.length() == 0) label(log, "等候首个动作", 12, MUTED);
         else {
             int latest = history.length() - 1;
@@ -1881,7 +2002,10 @@ public final class MainActivity extends Activity {
                     addMoveLine(log, history.optJSONObject(i));
                 }
             }
-            button(section, "记录", false, this::showMoveHistory);
+        }
+        if (history != null && history.length() != 0) {
+            matchAction(section, "记录", false, this::showMoveHistory)
+                    .setLayoutParams(new LinearLayout.LayoutParams(dp(56), dp(44)));
         }
     }
 
@@ -1923,17 +2047,21 @@ public final class MainActivity extends Activity {
             int caller = finalState.optInt("caller", -1);
             if (caller >= 0) {
                 JSONArray players = finalState.optJSONArray("players");
-                JSONArray members = finalState.optJSONArray("members");
                 JSONObject called = players.optJSONObject(caller);
-                label(list, "叫停时的手牌分：" + called.optInt("score") + " 分", 14, INK);
+                String callerName = tableName(finalState, caller);
+                boolean won = called.optInt("delta") > 0;
+                label(list, callerName + "叫停时手牌 " + called.optInt("score") + " 分", 14, INK);
+                label(list, "逐笔赔付", 15, GOLD);
                 for (int i = 0; i < players.length(); i++) {
                     if (i == caller) continue;
                     JSONObject opponent = players.optJSONObject(i);
                     int delta = opponent.optInt("delta");
                     if (delta == 0) continue;
-                    String name = members.optJSONObject(i).optString("name");
-                    label(list, name + "（" + opponent.optInt("score") + " 分）· "
-                            + (delta > 0 ? "收到 " : "赔付 ") + Math.abs(delta) + " 点", 13, INK);
+                    String opponentName = tableName(finalState, i);
+                    String from = won ? opponentName : callerName;
+                    String to = won ? callerName : opponentName;
+                    label(list, from + " → " + to + "  " + Math.abs(delta)
+                            + " 点（" + opponentName + "手牌 " + opponent.optInt("score") + " 分）", 13, INK);
                 }
             }
         }
@@ -2003,11 +2131,21 @@ public final class MainActivity extends Activity {
             LinearLayout links = row(section);
             button(links, "编辑资料", false, this::editProfile);
             button(links, "本局记录", false, this::showMoveHistory);
-            button(links, "复盘", false, () -> showRoundLog(true));
+            button(links, "复盘与赔付", false, () -> showRoundLog(true));
         }
         JSONArray players = state.optJSONArray("players");
         JSONArray members = state.optJSONArray("members");
         int caller = state.optInt("caller", -1);
+        if (caller >= 0) {
+            JSONObject called = players.optJSONObject(caller);
+            String actor = tableName(state, caller);
+            int delta = called.optInt("delta");
+            String outcome = delta > 0 ? "全桌最低，赢了 " + delta + " 点"
+                    : "有对手分数更低或相同，赔了 " + Math.abs(delta) + " 点";
+            label(section, actor + "以 " + called.optInt("score") + " 分叫停 · " + outcome, 14, GOLD);
+        } else {
+            label(section, "牌堆摸空，本局点数不变", 14, GOLD);
+        }
         settlementRow(section, "玩家", "手牌分", "本局增减", "累计", GOLD);
         for (int i = 0; i < players.length(); i++) {
             JSONObject player = players.optJSONObject(i);
@@ -2022,21 +2160,6 @@ public final class MainActivity extends Activity {
                 int rank = zero.optInt(j);
                 label(section, (rank == 14 ? "大小王" : "四张 " + ranks[rank]) + " · 合计 0 分", 13, GOLD);
             }
-        }
-        if (caller < 0) return;
-        JSONObject callerScore = players.optJSONObject(caller);
-        String callerName = members.optJSONObject(caller).optString("name");
-        boolean won = callerScore.optInt("delta") > 0;
-        LinearLayout payments = ruleSection("点数明细", callerName + "以 " + callerScore.optInt("score")
-                + " 分叫停。" + (won ? "手牌分全桌最低。" : "有对手的分数低于或等于叫停者。"));
-        for (int i = 0; i < players.length(); i++) {
-            int points = players.optJSONObject(i).optInt("delta");
-            if (i == caller || points == 0) continue;
-            String name = members.optJSONObject(i).optString("name");
-            String source = won ? name : callerName;
-            String destination = won ? callerName : name;
-            label(payments, source + " → " + destination + "  " + Math.abs(points)
-                    + " 点（" + name + "手牌 " + players.optJSONObject(i).optInt("score") + " 分）", 13, INK);
         }
     }
 
@@ -2248,9 +2371,10 @@ public final class MainActivity extends Activity {
         if (online && room != null) {
             String addresses = Room.addresses();
             label(list, "房主 IP  " + addresses, 14, GOLD);
-            Button invite = button(list, "复制邀请", false, () -> copyRoomInvite(addresses));
-            invite.setEnabled(validAddress(addresses.split(" / ")[0]));
-            invite.setLayoutParams(new LinearLayout.LayoutParams(-1, dp(48)));
+            LinearLayout inviteActions = row(list);
+            boolean valid = validAddress(addresses.split(" / ")[0]);
+            matchAction(inviteActions, "复制邀请", false, () -> copyRoomInvite(addresses)).setEnabled(valid);
+            matchAction(inviteActions, "房间二维码", true, () -> showRoomInvite(addresses)).setEnabled(valid);
         }
         renderLobbyMembers(list);
 
@@ -2273,6 +2397,42 @@ public final class MainActivity extends Activity {
         });
         readyControls(footer);
         setContentView(roomPage);
+    }
+
+    private void showRoomInvite(String addresses) {
+        LinearLayout body = new LinearLayout(this);
+        body.setOrientation(LinearLayout.VERTICAL);
+        label(body, "同一 Wi-Fi 下，在《贴7》里点「扫码加入」。", 14, INK);
+        ImageView code = new ImageView(this);
+        code.setContentDescription("房间二维码");
+        LinearLayout.LayoutParams qrSize = new LinearLayout.LayoutParams(dp(176), dp(176));
+        qrSize.gravity = Gravity.CENTER;
+        qrSize.topMargin = dp(8);
+        body.addView(code, qrSize);
+        TextView addressLabel = label(body, "", 14, GOLD);
+        addressLabel.setGravity(Gravity.CENTER);
+        ValueCallback<String> showCode = address -> {
+            try {
+                code.setImageBitmap(new BarcodeEncoder().encodeBitmap(ROOM_QR_PREFIX + address,
+                        BarcodeFormat.QR_CODE, dp(176), dp(176)));
+                addressLabel.setText(address);
+            } catch (com.google.zxing.WriterException ignored) {
+                code.setImageDrawable(null);
+                addressLabel.setText("二维码生成失败，可复制邀请。");
+            }
+        };
+        String[] options = addresses.split(" / ");
+        showCode.onReceiveValue(options[0]);
+        if (options.length > 1) {
+            label(body, "可切换房主 IP", 12, MUTED);
+            for (String address : options) {
+                if (validAddress(address)) matchAction(row(body), address, false, () -> showCode.onReceiveValue(address));
+            }
+        }
+        showGameDialog(gameDialog("房间二维码", null, body, "关闭", null, "复制邀请", dialog -> {
+            copyRoomInvite(addresses);
+            dialog.dismiss();
+        }));
     }
 
     private void copyRoomInvite(String addresses) {

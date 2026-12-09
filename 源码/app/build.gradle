@@ -6,11 +6,17 @@ android {
         applicationId 'com.fantan.game'
         minSdk 23
         targetSdk 32
-        versionCode 51
-        versionName '0.3.45'
+        versionCode 52
+        versionName '0.3.46'
     }
     compileOptions {
         sourceCompatibility JavaVersion.VERSION_17
         targetCompatibility JavaVersion.VERSION_17
     }
+}
+
+dependencies {
+    implementation('com.journeyapps:zxing-android-embedded:4.3.0') { transitive = false }
+    implementation 'com.google.zxing:core:3.3.0'
+    implementation 'androidx.core:core:1.13.1'
 }
