@@ -1,7 +1,6 @@
 package com.fantan.game;
 
 import android.app.Activity;
-import android.app.AlertDialog;
 import android.app.Dialog;
 import android.content.ActivityNotFoundException;
 import android.content.Intent;
@@ -48,7 +47,7 @@ import android.widget.ProgressBar;
 import android.widget.RadioButton;
 import android.widget.RadioGroup;
 import android.widget.ScrollView;
-import android.widget.Switch;
+import android.widget.CheckBox;
 import android.widget.TextView;
 import android.widget.Toast;
 import android.webkit.ValueCallback;
@@ -371,12 +370,94 @@ public final class MainActivity extends Activity {
         }
         boolean closing = room != null;
         String title = closing ? "关闭房间" : "离开房间";
-        new AlertDialog.Builder(this).setTitle(title)
-                .setMessage(closing ? "关闭后，本房间的其他玩家将断开连接。"
-                        : "离开后，这场牌局的原座位将不再保留。")
-                .setNegativeButton("取消", null)
-                .setPositiveButton(title, (dialog, which) -> leave())
-                .show();
+        confirm(title, closing ? "关闭后，本房间的其他玩家将断开连接。"
+                : "离开后，这场牌局的原座位将不再保留。", "取消", title, this::leave);
+    }
+
+    private interface DialogAction {
+        void run(Dialog dialog);
+    }
+
+    private void confirm(String title, String message, String cancel, String action, Runnable commit) {
+        showGameDialog(gameDialog(title, message, null, cancel, null, action, dialog -> {
+            dialog.dismiss();
+            commit.run();
+        }));
+    }
+
+    private Dialog gameDialog(String title, String message, View body, String secondary,
+                              Runnable alternate, String primary, DialogAction action) {
+        Dialog dialog = new Dialog(this);
+        dialog.requestWindowFeature(Window.FEATURE_NO_TITLE);
+        float density = getResources().getDisplayMetrics().density;
+        LinearLayout surface = new LinearLayout(this);
+        surface.setOrientation(LinearLayout.VERTICAL);
+        surface.setPadding(dp(16), dp(16), dp(16), dp(15));
+        surface.setBackground(LobbyArt.matchFelt(density, false));
+        surface.setFocusableInTouchMode(true);
+
+        TextView heading = label(surface, title, 22, INK);
+        heading.setTypeface(Typeface.create("serif", Typeface.BOLD));
+        heading.setGravity(Gravity.CENTER);
+        heading.setPadding(dp(18), dp(7), dp(18), dp(7));
+        heading.setMinHeight(dp(48));
+        heading.setBackground(LobbyArt.heading(density));
+        if (Build.VERSION.SDK_INT >= 28) heading.setAccessibilityHeading(true);
+
+        ScrollView scroll = new ScrollView(this);
+        LinearLayout.LayoutParams contentParams = new LinearLayout.LayoutParams(-1, 0, 1);
+        contentParams.topMargin = dp(12);
+        surface.addView(scroll, contentParams);
+        LinearLayout content = new LinearLayout(this);
+        content.setOrientation(LinearLayout.VERTICAL);
+        content.setPadding(dp(3), 0, dp(3), dp(5));
+        scroll.addView(content, new ScrollView.LayoutParams(-1, -2));
+        if (message != null) {
+            TextView note = label(content, message, 15, INK);
+            note.setLineSpacing(dp(3), 1f);
+        }
+        if (body != null) content.addView(body, new LinearLayout.LayoutParams(-1, -2));
+
+        LinearLayout actions = row(surface);
+        actions.setPadding(0, dp(10), 0, 0);
+        if (secondary != null) matchAction(actions, secondary, false, () -> {
+            dialog.dismiss();
+            if (alternate != null) alternate.run();
+        });
+        matchAction(actions, primary, secondary != null, () -> {
+            if (action == null) dialog.dismiss();
+            else action.run(dialog);
+        });
+
+        FrameLayout holder = new FrameLayout(this);
+        holder.setPadding(0, dp(16), 0, dp(16));
+        holder.addView(surface, new FrameLayout.LayoutParams(-1, -2));
+        dialog.setContentView(holder);
+        surface.requestFocus();
+        Window window = dialog.getWindow();
+        window.setBackgroundDrawable(new ColorDrawable(Color.TRANSPARENT));
+        window.addFlags(WindowManager.LayoutParams.FLAG_DIM_BEHIND);
+        window.setDimAmount(.67f);
+        window.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE
+                | WindowManager.LayoutParams.SOFT_INPUT_STATE_ALWAYS_HIDDEN);
+        return dialog;
+    }
+
+    private void showGameDialog(Dialog dialog) {
+        dialog.show();
+        dialog.getWindow().setLayout(Math.min(dp(420), getResources().getDisplayMetrics().widthPixels - dp(32)), -2);
+    }
+
+    private EditText dialogInput(String hint) {
+        EditText input = new EditText(this);
+        input.setSingleLine(true);
+        input.setHint(hint);
+        input.setTextColor(INK);
+        input.setHintTextColor(MUTED);
+        input.setTextSize(16);
+        input.setPadding(dp(12), dp(10), dp(12), dp(10));
+        input.setBackground(panel(0xff0b1915, 0xff10271f, GOLD_DIM, 8));
+        return input;
     }
 
     private void showMenu() {
@@ -582,14 +663,9 @@ public final class MainActivity extends Activity {
     }
 
     private void showDealCodeEntry() {
-        EditText input = new EditText(this);
-        input.setSingleLine(true);
-        input.setHint("F1-人数-开局码");
-        AlertDialog dialog = new AlertDialog.Builder(this).setTitle("输入开局码")
-                .setMessage("用同一副初始手牌和牌堆开始单机。发牌后会替换旧单机存档。")
-                .setView(input).setNegativeButton("取消", null).setPositiveButton("准备开局", null).create();
-        dialog.show();
-        dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(view -> {
+        EditText input = dialogInput("F1-人数-开局码");
+        showGameDialog(gameDialog("输入开局码", "用同一副初始手牌和牌堆开始单机。发牌后会替换旧单机存档。",
+                input, "取消", null, "准备开局", dialog -> {
             String code = input.getText().toString().trim().toUpperCase(java.util.Locale.ROOT);
             if (!code.matches("F1-[2-6]-[0-9A-F]{1,16}")) {
                 input.setError("请输入完整的 F1 开局码");
@@ -603,7 +679,7 @@ public final class MainActivity extends Activity {
             } catch (NumberFormatException error) {
                 input.setError("开局码无效");
             }
-        });
+        }));
     }
 
     private void startPractice(int index) {
@@ -646,17 +722,16 @@ public final class MainActivity extends Activity {
             create(false);
             return;
         }
-        new AlertDialog.Builder(this).setTitle("先练一手？")
-                .setMessage("不限时练习开 7、直接贴牌、顶牌补摸和叫停。")
-                .setNegativeButton("直接开局", (dialog, which) -> {
+        showGameDialog(gameDialog("先练一手？", "不限时练习开 7、直接贴牌、顶牌补摸和叫停。",
+                null, "直接开局", () -> {
                     profile.edit().putBoolean("introOffered", true).apply();
                     create(false);
-                })
-                .setPositiveButton("先练一手", (dialog, which) -> {
+                }, "先练一手", dialog -> {
+                    dialog.dismiss();
                     profile.edit().putBoolean("introOffered", true).apply();
                     rulesVisible = true;
                     startPractice(0);
-                }).show();
+                }));
     }
 
     private void showPractice(String feedback) {
@@ -979,28 +1054,21 @@ public final class MainActivity extends Activity {
         if (busy || roomBrowser != null) return;
         LinearLayout body = new LinearLayout(this);
         body.setOrientation(LinearLayout.VERTICAL);
-        body.setPadding(dp(16), dp(8), dp(16), dp(8));
         TextView status = label(body, "正在查找同一 Wi-Fi 下的房间…", 14, MUTED);
-        ScrollView scroll = new ScrollView(this);
-        body.addView(scroll, new LinearLayout.LayoutParams(-1, dp(210)));
         LinearLayout list = new LinearLayout(this);
         list.setOrientation(LinearLayout.VERTICAL);
-        scroll.addView(list);
-        AlertDialog dialog = new AlertDialog.Builder(this).setTitle("附近房间").setView(body)
-                .setNegativeButton("取消", null)
-                .create();
-        Button manual = button(body, "手填 IP", false, () -> {
-            dialog.dismiss();
+        body.addView(list, new LinearLayout.LayoutParams(-1, -2));
+        Dialog dialog = gameDialog("附近房间", null, body, "取消", null, "手填 IP", popup -> {
+            popup.dismiss();
             showManualJoin();
         });
-        manual.setLayoutParams(new LinearLayout.LayoutParams(-1, dp(48)));
         NearbyRooms browser = new NearbyRooms(this);
         roomBrowser = browser;
         dialog.setOnDismissListener(d -> {
             browser.close();
             if (roomBrowser == browser) roomBrowser = null;
         });
-        dialog.show();
+        showGameDialog(dialog);
         long openedAt = SystemClock.uptimeMillis();
         browser.browse(rooms -> {
             if (!dialog.isShowing()) return;
@@ -1017,7 +1085,10 @@ public final class MainActivity extends Activity {
                 Button entry = button(list, info.optString("name") + " · " + joined + "/" + capacity + " · " + stage,
                         !started && !full, () -> joinAddress(address, dialog));
                 entry.setEnabled(!started && !full);
-                entry.setLayoutParams(new LinearLayout.LayoutParams(-1, dp(52)));
+                entry.setBackground(menuRipple(LobbyArt.roomPlate(getResources().getDisplayMetrics().density, false)));
+                LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(-1, dp(50));
+                params.topMargin = dp(6);
+                entry.setLayoutParams(params);
                 if (!entry.isEnabled()) entry.setAlpha(.65f);
             }
         }, () -> status.setText("附近房间暂不可用，可手填房主 IP"));
@@ -1025,18 +1096,9 @@ public final class MainActivity extends Activity {
 
     private void showManualJoin() {
         if (busy) return;
-        EditText input = new EditText(this);
-        input.setSingleLine(true);
+        EditText input = dialogInput("房主的 IPv4 地址");
         input.setInputType(InputType.TYPE_CLASS_PHONE);
-        input.setHint("房主的 IPv4 地址");
-        input.setHintTextColor(MUTED);
-        input.setTextColor(INK);
-        LinearLayout form = new LinearLayout(this);
-        form.setPadding(dp(20), dp(8), dp(20), 0);
-        form.addView(input, new LinearLayout.LayoutParams(-1, -2));
-        AlertDialog dialog = new AlertDialog.Builder(this).setTitle("加入局域网房间").setView(form)
-                .setNegativeButton("取消", null).setPositiveButton("加入房间", null).create();
-        dialog.setOnShowListener(event -> dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(view -> {
+        showGameDialog(gameDialog("加入局域网房间", null, input, "取消", null, "加入房间", dialog -> {
             String address = input.getText().toString().trim();
             if (!validAddress(address)) {
                 input.setError("请输入房主的 IPv4 地址");
@@ -1044,10 +1106,9 @@ public final class MainActivity extends Activity {
             }
             joinAddress(address, dialog);
         }));
-        dialog.show();
     }
 
-    private void joinAddress(String address, AlertDialog dialog) {
+    private void joinAddress(String address, Dialog dialog) {
         if (busy) return;
         host = address;
         token = UUID.randomUUID().toString();
@@ -1104,10 +1165,7 @@ public final class MainActivity extends Activity {
     }
 
     private void confirmNewSolo() {
-        new AlertDialog.Builder(this).setTitle("新开单机")
-                .setMessage("新一局发牌后会替换上次的单机存档。")
-                .setNegativeButton("取消", null)
-                .setPositiveButton("确认新开", (dialog, which) -> startSolo()).show();
+        confirm("新开单机", "新一局发牌后会替换上次的单机存档。", "取消", "确认新开", this::startSolo);
     }
 
     private void restoreSolo() {
@@ -1139,7 +1197,6 @@ public final class MainActivity extends Activity {
 
     private void showSettings() {
         LinearLayout settings = new LinearLayout(this);
-        settings.setPadding(dp(18), dp(8), dp(18), dp(8));
         settings.setOrientation(LinearLayout.VERTICAL);
         label(settings, "人机节奏", 15, GOLD);
         RadioGroup modes = new RadioGroup(this);
@@ -1150,31 +1207,63 @@ public final class MainActivity extends Activity {
         modes.check(fastComputers() ? fast.getId() : standard.getId());
         modes.setOnCheckedChangeListener((group, selected) -> getSharedPreferences("profile", MODE_PRIVATE)
                 .edit().putBoolean("fastComputers", selected == fast.getId()).apply());
-        label(settings, "应用到之后创建的房间和单机牌局。", 12, MUTED);
+        TextView hint = label(settings, "应用到之后创建的房间和单机牌局。", 12, MUTED);
+        hint.setPadding(0, dp(8), 0, dp(12));
         label(settings, "牌桌与反馈", 15, GOLD);
         addFeedbackSwitch(settings, "大牌面", "largeCards", false);
         addFeedbackSwitch(settings, "对局音效", "sound", true);
         addFeedbackSwitch(settings, "轻震动", "haptics", false);
-        new AlertDialog.Builder(this).setTitle("设置").setView(settings)
-                .setPositiveButton("完成", null).show();
+        showGameDialog(gameDialog("设置", null, settings, null, null, "完成", null));
     }
 
     private RadioButton paceChoice(RadioGroup group, String name) {
         RadioButton choice = new RadioButton(this);
         choice.setId(View.generateViewId());
         choice.setText(name);
+        choice.setTextSize(15);
         choice.setTextColor(INK);
-        group.addView(choice, new RadioGroup.LayoutParams(0, dp(48), 1));
+        choice.setGravity(Gravity.CENTER);
+        choice.setPadding(dp(12), 0, dp(12), 0);
+        choice.setButtonDrawable(null);
+        choice.setBackground(dialogSelection());
+        RadioGroup.LayoutParams params = new RadioGroup.LayoutParams(0, dp(48), 1);
+        params.setMargins(dp(2), 0, dp(2), 0);
+        group.addView(choice, params);
         return choice;
     }
 
+    private Drawable dialogSelection() {
+        StateListDrawable states = new StateListDrawable();
+        states.addState(new int[]{android.R.attr.state_checked}, panel(0xff762630, 0xff491b23, GOLD, 9));
+        states.addState(new int[0], panel(0xff193a30, 0xff0c221a, GOLD_DIM, 9));
+        return menuRipple(states);
+    }
+
     private void addFeedbackSwitch(LinearLayout parent, String title, String key, boolean fallback) {
-        Switch toggle = new Switch(this);
-        toggle.setText(title);
-        toggle.setMinHeight(dp(48));
+        LinearLayout setting = row(parent);
+        setting.setGravity(Gravity.CENTER_VERTICAL);
+        TextView name = label(setting, title, 15, INK);
+        name.setLayoutParams(new LinearLayout.LayoutParams(0, -2, 1));
+        name.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
+
+        CheckBox toggle = new CheckBox(this);
+        toggle.setButtonDrawable(null);
+        toggle.setGravity(Gravity.CENTER);
+        toggle.setTextSize(14);
+        toggle.setTextColor(INK);
+        toggle.setBackground(dialogSelection());
         toggle.setChecked(playPreferences().getBoolean(key, fallback));
-        toggle.setOnCheckedChangeListener((button, checked) -> playPreferences().edit().putBoolean(key, checked).apply());
-        parent.addView(toggle);
+        toggle.setText(toggle.isChecked() ? "开" : "关");
+        toggle.setContentDescription(title);
+        toggle.setOnCheckedChangeListener((button, checked) -> {
+            playPreferences().edit().putBoolean(key, checked).apply();
+            toggle.setText(checked ? "开" : "关");
+        });
+        setting.addView(toggle, new LinearLayout.LayoutParams(dp(60), dp(48)));
+        LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(-1, -2);
+        params.topMargin = dp(6);
+        setting.setLayoutParams(params);
+        name.setOnClickListener(view -> toggle.performClick());
     }
 
     private void local(String move) {
@@ -1803,12 +1892,8 @@ public final class MainActivity extends Activity {
     private void showRoundLog(boolean review) {
         LinearLayout list = new LinearLayout(this);
         list.setOrientation(LinearLayout.VERTICAL);
-        list.setPadding(dp(20), dp(12), dp(20), dp(12));
-        list.setBackgroundColor(TABLE);
-        ScrollView scroll = new ScrollView(this);
-        scroll.addView(list);
-        AlertDialog dialog = new AlertDialog.Builder(this).setTitle(review ? "本局复盘" : "本局公开记录").setView(scroll)
-                .setPositiveButton("关闭", null).show();
+        Dialog dialog = gameDialog(review ? "本局复盘" : "本局公开记录", null, list, null, null, "关闭", null);
+        showGameDialog(dialog);
         label(list, "正在读取…", 14, MUTED);
         int round = state.optInt("round");
         JSONObject finalState = review ? state : null;
@@ -1990,10 +2075,8 @@ public final class MainActivity extends Activity {
             start.setEnabled(canStart && !disconnected);
             start.setAlpha(start.isEnabled() ? 1f : .58f);
             Button end = matchAction(actions, "结束整场", false, () ->
-                    new AlertDialog.Builder(this).setTitle("结束整场")
-                            .setMessage("结束后，全桌将看到最终排名。")
-                            .setNegativeButton("继续玩", null)
-                            .setPositiveButton("结束整场", (dialog, which) -> move("endSession")).show());
+                    confirm("结束整场", "结束后，全桌将看到最终排名。", "继续玩", "结束整场",
+                            () -> move("endSession")));
             end.setEnabled(!disconnected);
         }
     }
@@ -2059,27 +2142,44 @@ public final class MainActivity extends Activity {
 
     private void showSavedResults() {
         JSONArray history = savedResults();
-        ScrollView scroll = new ScrollView(this);
         LinearLayout list = new LinearLayout(this);
         list.setOrientation(LinearLayout.VERTICAL);
-        list.setPadding(dp(14), dp(6), dp(14), dp(10));
-        scroll.addView(list);
         if (history.length() == 0) label(list, "结束整场后，战绩会保存在这里。", 14, MUTED);
         java.text.DateFormat date = java.text.DateFormat.getDateTimeInstance(
                 java.text.DateFormat.SHORT, java.text.DateFormat.SHORT);
         for (int i = 0; i < history.length(); i++) {
             JSONObject entry = history.optJSONObject(i);
-            label(list, date.format(new java.util.Date(entry.optLong("time"))) + " · "
-                    + entry.optInt("round") + " 局", 14, GOLD);
+            if (entry == null) continue;
             JSONArray standings = entry.optJSONArray("standings");
+            if (standings == null) continue;
+
+            LinearLayout result = new LinearLayout(this);
+            result.setOrientation(LinearLayout.VERTICAL);
+            result.setPadding(dp(12), dp(7), dp(12), dp(10));
+            result.setBackground(panel(0xff1a392f, 0xff0d231d, GOLD_DIM, 11));
+            LinearLayout.LayoutParams card = new LinearLayout.LayoutParams(-1, -2);
+            card.bottomMargin = dp(9);
+            list.addView(result, card);
+
+            label(result, date.format(new java.util.Date(entry.optLong("time"))) + " · "
+                    + entry.optInt("round") + " 局", 14, GOLD).setTypeface(Typeface.DEFAULT, Typeface.BOLD);
             for (int j = 0; j < standings.length(); j++) {
                 JSONObject player = standings.optJSONObject(j);
-                label(list, "第 " + player.optInt("rank") + " 名  " + player.optString("name")
-                        + "  ·  " + player.optInt("total") + " 点", 13, INK);
+                if (player == null) continue;
+                LinearLayout line = row(result);
+                line.setGravity(Gravity.CENTER_VERTICAL);
+                TextView place = label(line, "第 " + player.optInt("rank") + " 名", 13, GOLD);
+                place.setPadding(0, dp(4), dp(9), dp(4));
+                TextView name = label(line, player.optString("name"), 14, INK);
+                name.setLayoutParams(new LinearLayout.LayoutParams(0, -2, 1));
+                name.setMaxLines(2);
+                name.setEllipsize(TextUtils.TruncateAt.END);
+                TextView score = label(line, player.optInt("total") + " 点", 14, INK);
+                score.setPadding(dp(8), dp(4), 0, dp(4));
             }
-            button(list, "分享战绩图", false, () -> shareStandings(entry.optInt("round"), standings));
+            matchAction(row(result), "分享战绩图", false, () -> shareStandings(entry.optInt("round"), standings));
         }
-        new AlertDialog.Builder(this).setTitle("本机战绩").setView(scroll).setPositiveButton("关闭", null).show();
+        showGameDialog(gameDialog("本机战绩", null, list, null, null, "关闭", null));
     }
 
     private void shareStandings(int rounds, JSONArray standings) {
@@ -2358,9 +2458,9 @@ public final class MainActivity extends Activity {
             if (counts[rank] > 1) detail.append(" × ").append(counts[rank]);
             detail.append("：").append(points[rank]).append(" 分\n");
         }
-        new AlertDialog.Builder(this).setTitle("你的手牌分 · " + Game.score(hand) + " 分")
-                .setMessage(detail.length() == 0 ? "手上没有牌" : detail.toString().trim())
-                .setPositiveButton("关闭", null).show();
+        showGameDialog(gameDialog("你的手牌分 · " + Game.score(hand) + " 分",
+                detail.length() == 0 ? "手上没有牌" : detail.toString().trim(),
+                null, null, null, "关闭", null));
     }
 
     private void renderBoard(int rowHeight, boolean animate) {
