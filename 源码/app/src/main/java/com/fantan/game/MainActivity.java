@@ -1709,12 +1709,11 @@ public final class MainActivity extends Activity {
         animatePlacement = false;
         if (settled) showSettlement();
         else {
-            renderSeats(seat, turn, phase);
+            renderSeats(seat, turn);
             int rowHeight = height / (height < 670 ? 14 : 12);
             if (large && height < 670) rowHeight -= 4;
             renderBoard(Math.max(34, Math.min(72, rowHeight)), animate);
             showRecentMove(controls);
-            showPhaseStatus(controls, seat, turn, phase, voting, delegated);
         }
 
         LinearLayout handPanel = new LinearLayout(this);
@@ -1785,10 +1784,10 @@ public final class MainActivity extends Activity {
 
         if (settled) {
             nextRoundControls(controls, seat);
-        } else if (voting) {
-            showUndoVote(controls, seat);
         } else {
-            actions(controls, phase, seat == turn && !disconnected && !delegated);
+            showPhaseStatus(controls, seat, turn, phase, voting, delegated);
+            if (voting) showUndoVote(controls, seat);
+            else actions(controls, phase, seat == turn && !disconnected && !delegated);
         }
 
         restoreScroll(handScroll, handX);
@@ -1869,8 +1868,10 @@ public final class MainActivity extends Activity {
     }
 
     private void showPhaseStatus(LinearLayout controls, int seat, int turn, String phase, boolean voting, boolean delegated) {
-        TextView status = label(controls, "", 12, GOLD);
+        boolean yours = seat == turn && !delegated && !disconnected && !voting;
+        TextView status = label(controls, "", 13, yours ? INK : GOLD);
         phaseStatus = status;
+        if (yours) status.setTypeface(Typeface.DEFAULT, Typeface.BOLD);
         status.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
         status.setPadding(dp(3), dp(3), dp(3), dp(2));
         status.setGravity(Gravity.CENTER);
@@ -1890,24 +1891,25 @@ public final class MainActivity extends Activity {
         } else if (delegated) {
             status.setText("托管中 · 点上方按钮接回");
         } else {
-            boolean yours = seat == turn;
-            String actor = yours ? "你" : state.optJSONArray("members").optJSONObject(turn).optString("name");
+            String actor = yours ? "轮到你" : tableName(state, turn);
+            boolean canPlace = yours && state.optJSONArray("placeable").length() > 0;
             String action;
             switch (phase) {
                 case "PAIR": action = yours ? "可用两张顶牌或跳过" : "决定是否两张顶牌"; break;
                 case "FOURTH": action = yours ? "可出第四张或跳过" : "决定是否出第四张"; break;
                 case "BONUS":
-                    action = yours ? "获得补摸机会 · 贴牌、补摸或叫停" : "获得补摸机会";
+                    action = yours ? canPlace ? "贴牌、补摸或叫停" : "补摸或叫停"
+                            : "获得补摸机会";
                     break;
                 case "PLAY":
                     JSONArray history = state.optJSONArray("history");
                     JSONObject latest = history.optJSONObject(history.length() - 1);
                     boolean bonus = latest != null && latest.optString("moveKind").equals("bonusDraw");
-                    action = (bonus ? "已补摸 · " : "已摸牌 · ") + "只能弃一张";
+                    action = (bonus ? "已补摸，" : "已摸牌，")
+                            + (yours ? "只能弃一张，7 只能贴" : "正在选牌弃掉");
                     break;
                 default:
-                    action = yours && state.optJSONArray("placeable").length() > 0
-                            ? "贴牌直接换人，也可摸牌或叫停" : "可摸牌或叫停";
+                    action = yours ? canPlace ? "可贴牌、摸牌或叫停" : "可摸牌或叫停" : "行动中";
                     break;
             }
             String selection = yours && selected >= 0 ? selectedCardHint(phase) : "";
@@ -1927,7 +1929,7 @@ public final class MainActivity extends Activity {
     private String selectedCardHint(String phase) {
         String prefix = cardName(selected) + " · ";
         if (phase.equals("PLAY")) {
-            return prefix + (Game.canDiscard(selected) ? "已摸牌，本回合只能弃牌" : "7 只能贴，请换张牌弃");
+            return prefix + (Game.canDiscard(selected) ? "可弃，弃完轮到下家或进入顶牌" : "7 只能贴，请换张牌弃");
         }
         if (!phase.equals("READY") && !phase.equals("BONUS")) return "";
         if (containsCard(state.optJSONArray("placeable"), selected)) return prefix + "可贴，贴完轮到下家";
@@ -2004,8 +2006,11 @@ public final class MainActivity extends Activity {
             }
         }
         if (history != null && history.length() != 0) {
-            matchAction(section, "记录", false, this::showMoveHistory)
-                    .setLayoutParams(new LinearLayout.LayoutParams(dp(56), dp(44)));
+            Button historyButton = matchAction(section, "记录", false, this::showMoveHistory);
+            historyButton.setLayoutParams(new LinearLayout.LayoutParams(dp(56), dp(44)));
+            historyButton.setTextSize(13);
+            historyButton.setPadding(dp(5), 0, dp(5), 0);
+            historyButton.setSingleLine(true);
         }
     }
 
@@ -2129,12 +2134,17 @@ public final class MainActivity extends Activity {
         }
         if (!disconnected) {
             LinearLayout links = row(section);
-            button(links, "编辑资料", false, this::editProfile);
-            button(links, "本局记录", false, this::showMoveHistory);
-            button(links, "复盘与赔付", false, () -> showRoundLog(true));
+            Button edit = matchAction(links, "编辑资料", false, this::editProfile);
+            Button history = matchAction(links, "本局记录", false, this::showMoveHistory);
+            Button review = matchAction(links, "复盘与赔付", false, () -> showRoundLog(true));
+            ((LinearLayout.LayoutParams) review.getLayoutParams()).weight = 1.25f;
+            for (Button link : new Button[]{edit, history, review}) {
+                link.setTextSize(12);
+                link.setPadding(dp(5), 0, dp(5), 0);
+                link.setSingleLine(true);
+            }
         }
         JSONArray players = state.optJSONArray("players");
-        JSONArray members = state.optJSONArray("members");
         int caller = state.optInt("caller", -1);
         if (caller >= 0) {
             JSONObject called = players.optJSONObject(caller);
@@ -2146,10 +2156,10 @@ public final class MainActivity extends Activity {
         } else {
             label(section, "牌堆摸空，本局点数不变", 14, GOLD);
         }
-        settlementRow(section, "玩家", "手牌分", "本局增减", "累计", GOLD);
+        settlementRow(section, "玩家", "手牌分", "增减", "累计", GOLD);
         for (int i = 0; i < players.length(); i++) {
             JSONObject player = players.optJSONObject(i);
-            String name = members.optJSONObject(i).optString("name");
+            String name = tableName(state, i);
             int delta = player.optInt("delta");
             settlementRow(section, name + (i == caller ? "（叫停）" : ""), player.optString("score"),
                     delta > 0 ? "+" + delta : String.valueOf(delta), player.optString("total"), INK);
@@ -2186,20 +2196,35 @@ public final class MainActivity extends Activity {
         }
         boolean localReady = members.optJSONObject(seat).optBoolean("ready");
         boolean canStart = state.optBoolean("canStart");
-        String instruction = canStart && seat != 0 ? "全员已准备，等待房主开局"
+        boolean startHere = seat == 0 && canStart;
+        String instruction = startHere ? "全员已准备"
+                : canStart ? "全员已准备，等待房主开局"
+                : localReady ? "等待其他玩家准备（" + ready + "/" + humans + "）"
                 : "下一局准备 " + ready + "/" + humans;
-        label(controls, instruction, 13, GOLD).setGravity(Gravity.CENTER);
+        LinearLayout summary = row(controls);
+        summary.setGravity(Gravity.CENTER_VERTICAL);
+        summary.setMinimumHeight(dp(42));
+        TextView progress = label(summary, instruction, 13, GOLD);
+        progress.setLayoutParams(new LinearLayout.LayoutParams(0, -2, 1));
+        progress.setGravity(Gravity.CENTER);
+        if (startHere) {
+            Button cancel = button(summary, "取消准备", false, () -> move("unready"));
+            cancel.setLayoutParams(new LinearLayout.LayoutParams(-2, dp(42)));
+            styleMatchToolbar(cancel, getResources().getDisplayMetrics().density, false);
+            cancel.setEnabled(!disconnected);
+        }
         LinearLayout actions = row(controls);
-        Button prepare = matchAction(actions, localReady ? "取消准备" : "准备下一局",
-                !localReady, () -> move(localReady ? "unready" : "ready"));
-        prepare.setEnabled(!disconnected);
+        String primary = startHere ? "开始下一局" : localReady ? "取消准备" : "准备下一局";
+        Button next = matchAction(actions, primary, startHere || !localReady,
+                () -> move(startHere ? "start" : localReady ? "unready" : "ready"));
+        next.setSingleLine(true);
+        next.setEnabled(!disconnected);
         if (seat == 0) {
-            Button start = matchAction(actions, "开始下一局", canStart, () -> move("start"));
-            start.setEnabled(canStart && !disconnected);
-            start.setAlpha(start.isEnabled() ? 1f : .58f);
+            ((LinearLayout.LayoutParams) next.getLayoutParams()).weight = 1.65f;
             Button end = matchAction(actions, "结束整场", false, () ->
                     confirm("结束整场", "结束后，全桌将看到最终排名。", "继续玩", "结束整场",
                             () -> move("endSession")));
+            end.setSingleLine(true);
             end.setEnabled(!disconnected);
         }
     }
@@ -2532,65 +2557,62 @@ public final class MainActivity extends Activity {
         chip.setLayoutParams(params);
     }
 
-    private void renderSeats(int seat, int turn, String phase) {
+    private void renderSeats(int seat, int turn) {
         JSONArray players = state.optJSONArray("players");
         JSONArray members = state.optJSONArray("members");
         LinearLayout seats = row(content);
         float density = getResources().getDisplayMetrics().density;
-        int avatarSize = players.length() > 4 ? 31 : 37;
+        int avatarSize = players.length() > 4 ? 29 : 37;
         for (int i = 0; i < players.length(); i++) {
             JSONObject player = players.optJSONObject(i);
             JSONObject member = members.optJSONObject(i);
             String name = member.optString("name");
-            String details = player.has("score") ? player.optInt("score") + " 分" : player.optInt("count") + " 张";
-            boolean active = turn == i && !phase.equals("OVER");
+            boolean ownSeat = i == seat;
+            boolean active = turn == i;
+            boolean delegated = member.optBoolean("delegated");
+            boolean reconnecting = member.optBoolean("reconnecting");
+            String details = player.optInt("count") + " 张";
+            String status = reconnecting ? "重连中" : delegated ? "托管中" : active ? "行动中" : "";
             LinearLayout badge = new LinearLayout(this);
             badge.setOrientation(LinearLayout.VERTICAL);
             badge.setGravity(Gravity.CENTER_HORIZONTAL);
-            badge.setPadding(dp(4), dp(6), dp(4), dp(5));
-            badge.setBackground(LobbyArt.matchSeat(density, active));
+            badge.setPadding(dp(3), dp(6), dp(3), dp(5));
+            badge.setBackground(menuRipple(LobbyArt.matchSeat(density, active)));
             LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(0, -2, 1);
             params.setMargins(0, 0, i == players.length() - 1 ? 0 : dp(3), dp(5));
             seats.addView(badge, params);
-            ImageView portrait = avatarView(member.optInt("avatar"), member.optString("photo"), i == seat ? "你的头像" : null);
+            ImageView portrait = avatarView(member.optInt("avatar"), member.optString("photo"), null);
             FrameLayout ring = new FrameLayout(this);
             ring.setBackground(panel(active ? 0xffffe5a3 : 0xffc1a375,
                     active ? 0xffbd7745 : 0xff514a31, active ? GOLD : GOLD_DIM, avatarSize));
             ring.addView(portrait, new FrameLayout.LayoutParams(dp(avatarSize), dp(avatarSize), Gravity.CENTER));
             badge.addView(ring, new LinearLayout.LayoutParams(dp(avatarSize + 4), dp(avatarSize + 4)));
-            TextView nameView = label(badge, name, 11, INK);
+            TextView nameView = label(badge, ownSeat ? "你" : name, 11, INK);
             nameView.setPadding(0, 0, 0, 0);
             nameView.setSingleLine(true);
             nameView.setEllipsize(TextUtils.TruncateAt.END);
             nameView.setGravity(Gravity.CENTER);
             nameView.setTypeface(Typeface.DEFAULT, Typeface.BOLD);
-            nameView.setContentDescription(name);
-            TextView stats = label(badge, details + (active || phase.equals("OVER")
-                    ? " / " + player.optInt("total") : ""), 10, INK);
-            stats.setPadding(0, 0, 0, 0);
-            stats.setGravity(Gravity.CENTER);
-            stats.setContentDescription(details + "，累计 " + player.optInt("total") + " 点");
-            if (i == seat) {
-                stats.setTextColor(GOLD);
-                stats.setContentDescription(details + "，查看手牌分明细");
-                badge.setOnClickListener(view -> showHandScore());
-                stats.setOnClickListener(view -> showHandScore());
-            }
-            boolean delegated = member.optBoolean("delegated");
-            boolean reconnecting = member.optBoolean("reconnecting");
-            String status = reconnecting ? "重连中"
-                    : phase.equals("OVER") ? member.optBoolean("ready") ? "已准备" : "未准备"
-                    : delegated ? "托管中" : "累计 " + player.optInt("total");
-            TextView time = label(badge, status, 9, MUTED);
+            TextView count = label(badge, details, 10, active ? GOLD : INK);
+            count.setPadding(0, 0, 0, 0);
+            count.setGravity(Gravity.CENTER);
+            count.setSingleLine(true);
+            badge.setContentDescription((ownSeat ? "你，" : "") + name + "，手牌 " + details
+                    + (status.isEmpty() ? "" : "，" + status) + "，查看玩家资料与累计点数");
+            badge.setOnClickListener(view -> showSeatDetails(player, name, ownSeat, status));
+
+            TextView time = label(badge, status.isEmpty() ? " " : status, 10, active ? GOLD : MUTED);
             time.setPadding(0, 0, 0, 0);
             time.setGravity(Gravity.CENTER);
+            time.setSingleLine(true);
+            if (status.isEmpty()) time.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
+            boolean timed = active && !member.optBoolean("computer") && !delegated && !reconnecting && !disconnected
+                    && state.optInt("undoRequester", -1) < 0;
             ProgressBar progress = new ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal);
             progress.setMax(60);
-            boolean timed = active && !delegated && !reconnecting && !disconnected
-                    && state.optInt("undoRequester", -1) < 0;
             progress.setVisibility(timed ? View.VISIBLE : View.INVISIBLE);
             LinearLayout.LayoutParams meter = new LinearLayout.LayoutParams(-1, dp(3));
-            meter.setMargins(dp(4), dp(1), dp(4), 0);
+            meter.setMargins(dp(3), dp(1), dp(3), 0);
             badge.addView(progress, meter);
             if (timed) {
                 turnCountdown = time;
@@ -2598,6 +2620,17 @@ public final class MainActivity extends Activity {
                 updateTurnCountdown();
             }
         }
+    }
+
+    private void showSeatDetails(JSONObject player, String name, boolean ownSeat, String status) {
+        String details = (ownSeat ? "你的座位\n" : "") + "手牌 " + player.optInt("count")
+                + " 张\n累计 " + player.optInt("total") + " 点";
+        if (!status.isEmpty()) details += "\n" + status;
+        showGameDialog(gameDialog(name, details, null, ownSeat ? "关闭" : null, null,
+                ownSeat ? "手牌计分" : "关闭", ownSeat ? dialog -> {
+                    dialog.dismiss();
+                    if (state != null && state.has("hand")) showHandScore();
+                } : null));
     }
 
     private void showHandScore() {
@@ -2692,8 +2725,10 @@ public final class MainActivity extends Activity {
     }
 
     private void actions(LinearLayout controls, String phase, boolean available) {
+        available = available && !submittingMove && pendingCommand == null;
         JSONArray placeable = state.optJSONArray("placeable");
         boolean selectedPlacement = containsCard(placeable, selected);
+        boolean canDrawOrStop = available && (phase.equals("READY") || phase.equals("BONUS"));
         LinearLayout line = row(controls);
         if (confirmingStop()) {
             matchAction(line, "返回", false, () -> {
@@ -2709,10 +2744,10 @@ public final class MainActivity extends Activity {
             matchAction(line, "跳过", false, () -> move("pass"));
         } else {
             fixedAction(line, phase.equals("BONUS") ? "补摸" : "摸牌", "draw",
-                    available && (phase.equals("READY") || phase.equals("BONUS")), !selectedPlacement);
+                    canDrawOrStop, !selectedPlacement);
             fixedAction(line, "贴牌", "place", available && selectedPlacement, true);
             fixedAction(line, "弃牌", "discard", available && phase.equals("PLAY") && Game.canDiscard(selected), true);
-            fixedAction(line, "叫停", "stop", available && (phase.equals("READY") || phase.equals("BONUS")), false);
+            fixedAction(line, "叫停", "stop", canDrawOrStop, false);
         }
     }
 
