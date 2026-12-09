@@ -603,13 +603,13 @@ public final class MainActivity extends Activity {
         button(content, "离线残局 · 6 题", false, this::showChallenges);
         button(content, "输入开局码", false, this::showDealCodeEntry);
 
-        ruleSection("开局与回合", "2～6 人使用一副含大小王的牌，每人先拿 6 张。第一局由房主先手，后续由上一局手牌分最低者先手。并列最低时，从上一局首家的下家起顺时针选；牌黄时，先手顺延一位。\n\n回合开始可贴一张、摸一张或叫停。贴牌后直接交给下家。摸牌后只能弃一张，摸到 7 要留到后面贴。若摸完手里全是 7，则保留手牌并交给下家。");
+        ruleSection("开局与回合", "2～6 人使用一副含大小王的牌，每人先拿 6 张。第一局由房主先手，后续由上一局手牌分最低者先手。并列最低时，从上一局首家的下家起顺时针选；牌黄时，先手顺延一位。\n\n回合开始可贴一张、摸一张或叫停。贴牌后直接交给下家。摸完后可从手里选一张 7 开列，贴完就交给下家，也可弃一张非 7 的牌。");
         LinearLayout attachment = ruleSection("贴牌", "7 只能贴，不能弃。贴出手里的 7 会开启该花色的牌列。开列后可接任一端的同花色相邻点数。每回合贴一张，贴出后立即交给下家。");
         LinearLayout example = row(attachment);
         example.setGravity(Gravity.CENTER_VERTICAL);
         for (int id = 19; id <= 22; id++) card(example, id, false, false, id == 22);
         label(attachment, "桌上有 ♥7～♥10 时，下一位可以接 ♥6 或 ♥J。", 13, MUTED);
-        ruleSection("顶牌与补摸", "A 弃一张 9 后，B 可用两张同点数牌顶 A。没有第四张时，A 获得补摸机会；有人出第四张则改由 B 获得机会。顶牌用掉的牌都离手。获得机会的人可直接贴一张结束回合、叫停，或补摸一张再弃一张。新弃出的牌还能再被顶。");
+        ruleSection("顶牌与补摸", "A 弃一张 9 后，B 可用两张同点数牌顶 A。没有第四张时，A 获得补摸机会；有人出第四张则改由 B 获得机会。顶牌用掉的牌都离手。获得机会的人可直接贴一张结束回合、叫停或补摸一张。补摸后也可选择贴手里的一张 7，或者弃一张非 7 的牌。新弃出的牌还能再被顶。");
         ruleSection("手牌怎么算分", "A 算 1 分，2～10 按牌面计分，7 例外，算 25 分。J、Q、K 分别算 11、12、13 分。大小王各 30 分。同点数四张合计 0 分，大小王同时在手也合计 0 分。");
         ruleSection("叫停与结算", "累计点数从 0 开始。叫停者是唯一最低分才赢。如果有人手牌分低于或等于叫停者，叫停者向这些对手每人赔 12 点。\n\n叫停成功时，双人局的对手赔 1 点。三至六人局中，并列最高的对手各赔与对手人数相同的点数，并列最低的各赔 1 点。中间档赔 1 点加上手牌分比该对手低的对手人数。所有对手同分时，统一按最高档赔。");
         ruleSection("叫停成功举例", "以下按对手手牌分从高到低列出赔付。\n双人局　12 → 1 点\n三人局　12、8 → 2、1 点\n四人局　12、12、8 → 3、3、1 点\n五人局　15、12、12、8 → 4、2、2、1 点\n六人局　18、18、12、8、8 → 5、5、3、1、1 点");
@@ -821,7 +821,7 @@ public final class MainActivity extends Activity {
             return;
         }
         showPractice(lesson == 2 && practiceStep == 2
-                ? practice.names[practice.player] + " 获得补摸机会，可贴牌、叫停，或补摸后弃牌。" : "");
+                ? practice.names[practice.player] + " 获得补摸机会，可贴牌、叫停或补摸。补摸后，可贴手里的一张 7 或弃一张非 7 的牌。" : "");
         if (action.equals("pair") || action.equals("fourth")) {
             showClaimEffect(practice.names[actor], action, practice.discarded, SystemClock.uptimeMillis());
         }
@@ -1911,8 +1911,10 @@ public final class MainActivity extends Activity {
                     JSONArray history = state.optJSONArray("history");
                     JSONObject latest = history.optJSONObject(history.length() - 1);
                     boolean bonus = latest != null && latest.optString("moveKind").equals("bonusDraw");
-                    action = (bonus ? "已补摸，" : "已摸牌，")
-                            + (yours ? "只能弃一张，7 只能贴" : "正在选牌弃掉");
+                    if (!yours) action = bonus ? "已补摸，正在选牌" : "已摸牌，正在选牌";
+                    else if (canPlace) {
+                        action = "可贴任意一张 7" + (hasDiscardChoice() ? "，或弃一张非 7" : "");
+                    } else action = (bonus ? "已补摸，" : "已摸牌，") + "只能弃一张，7 只能贴";
                     break;
                 default:
                     action = yours ? canPlace ? "可贴牌、摸牌或叫停" : "可摸牌或叫停" : "行动中";
@@ -1921,7 +1923,7 @@ public final class MainActivity extends Activity {
             String selection = yours && selected >= 0 ? selectedCardHint(phase) : "";
             status.setText(selection.isEmpty() ? actor + " · " + action : selection);
             if (selection.isEmpty() && yours && phase.equals("BONUS") && !playPreferences().getBoolean("bonusHintSeen", false)) {
-                String hint = "贴牌直接换人，补摸后只能弃牌";
+                String hint = "贴牌直接换人，补摸后仍可贴一张 7";
                 status.setText(status.getText() + "\n" + hint);
                 status.setContentDescription(status.getText() + "。点此收起提示");
                 status.setOnClickListener(view -> {
@@ -1932,13 +1934,25 @@ public final class MainActivity extends Activity {
         }
     }
 
+    private boolean hasDiscardChoice() {
+        JSONArray hand = state.optJSONArray("hand");
+        for (int i = 0; i < hand.length(); i++) {
+            if (Game.canDiscard(hand.optInt(i, -1))) return true;
+        }
+        return false;
+    }
+
     private String selectedCardHint(String phase) {
         String prefix = cardName(selected) + " · ";
+        JSONArray legal = state.optJSONArray("placeable");
+        if (containsCard(legal, selected)) {
+            return prefix + "可贴，贴完轮到下家";
+        }
         if (phase.equals("PLAY")) {
-            return prefix + (Game.canDiscard(selected) ? "可弃，弃完轮到下家或进入顶牌" : "7 只能贴，请换张牌弃");
+            if (Game.canDiscard(selected)) return prefix + "可弃，弃完轮到下家或进入顶牌";
+            return prefix + "7 只能贴，请换张牌弃";
         }
         if (!phase.equals("READY") && !phase.equals("BONUS")) return "";
-        if (containsCard(state.optJSONArray("placeable"), selected)) return prefix + "可贴，贴完轮到下家";
 
         String next = phase.equals("BONUS") ? "，可补摸或叫停" : "，可摸牌或叫停";
         if (selected >= 52) return prefix + "大小王不能贴" + next;

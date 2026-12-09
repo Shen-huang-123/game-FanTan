@@ -173,12 +173,6 @@ final class Game {
         hands.get(player).add(take());
         phase = deck.isEmpty() ? Phase.OVER : Phase.PLAY;
         if (phase == Phase.OVER) result = "牌黄了 · 累计点数不变";
-        else if (!hasDiscard()) readyAfter(player);
-    }
-
-    private boolean hasDiscard() {
-        for (int card : hands.get(player)) if (canDiscard(card)) return true;
-        return false;
     }
 
     boolean canPlace(int card) {
@@ -186,6 +180,11 @@ final class Game {
         int suit = card / 13, r = rank(card);
         if (r == 7) return low[suit] == 0;
         return low[suit] != 0 && (r == low[suit] - 1 || r == high[suit] + 1);
+    }
+
+    private boolean canPlaceThisTurn(int card) {
+        return canPlace(card) && (phase == Phase.READY || phase == Phase.BONUS
+                || (phase == Phase.PLAY && rank(card) == 7));
     }
 
     int matches(int seat) {
@@ -221,8 +220,7 @@ final class Game {
                 settle();
                 break;
             case "place":
-                if ((phase != Phase.READY && phase != Phase.BONUS)
-                        || !hand.contains(card) || !canPlace(card)) return false;
+                if (!hand.contains(card) || !canPlaceThisTurn(card)) return false;
                 int suit = card / 13, r = rank(card);
                 hand.remove(Integer.valueOf(card));
                 if (r == 7) {
@@ -352,9 +350,17 @@ final class Game {
                 return;
             }
         }
+        if (placeSevenFromHand(seat)) return;
         readyAfter(seat);
         turnWindow++;
         revision++;
+    }
+
+    private boolean placeSevenFromHand(int seat) {
+        for (int card : hands.get(seat)) {
+            if (rank(card) == 7 && action(seat, "place", card)) return true;
+        }
+        return false;
     }
 
     void playComputer(boolean canCallStop) {
@@ -370,6 +376,7 @@ final class Game {
                 action(player, "draw", -1);
                 break;
             case PLAY:
+                if (placeSevenFromHand(player)) return;
                 Integer best = null;
                 int bestScore = Integer.MAX_VALUE;
                 int[] exposed = exposedRanks();
@@ -471,9 +478,7 @@ final class Game {
         Collections.sort(sorted);
         for (int card : sorted) {
             hand.put(card);
-            if (seat == player && (phase == Phase.READY || phase == Phase.BONUS) && canPlace(card)) {
-                placeable.put(card);
-            }
+            if (seat == player && canPlaceThisTurn(card)) placeable.put(card);
         }
         for (int s = 0; s < 4; s++) {
             JSONArray row = new JSONArray();
